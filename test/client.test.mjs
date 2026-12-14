@@ -1,0 +1,536 @@
+/**
+ * 客户端半侧的离线测试（零依赖，`node --test` 直接跑）。
+ *
+ * 浏览器 bundle 不能在这里真跑 React，所以这里做两件事：
+ *   1. 用最小 React 垫片执行 client.js 的工厂与 `apply()`，验证插槽注册、文案命名空间、
+ *      样式注入都按约定发生；
+ *   2. 直接用真实的 fold 视图数据渲染胶囊与面板，断言读数、口径切换、历史表格
+ *      （每行 token / 耗时 / TTFT，轮之间一行合计）与"无反馈"分支。
+ *
+ * 这不能替代浏览器里的观感检查，但能把"组件一渲染就崩"这类问题挡在提交之前。
+ *
+ * @module dsh-tokenspeed-a/test/client
+ */
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+import { buildView, fold, initialState, resolveOptions } from '../src/fold.js'
+
+const CLIENT_SOURCE = readFileSync(fileURLToPath(new URL('../client.js', import.meta.url)), 'utf8')
+const options = resolveOptions()
+
+/**
+ * 够用的 React 垫片：createElement + 组件里用到的几个 hook。
+ * 每个组件只渲染一次，hook 槽位用最简单的下标计数即可。
+ */
+function createReactShim() {
+  const slots = []
+  let cursor = 0
+  const React = {
+    Fragment: Symbol('Fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props ?? {}), children: children.length <= 1 ? children[0] : children } }
+    },
+    useState(initial) {
+      const index = cursor++
+      if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial
+      return [slots[index], next => { slots[index] = typeof next === 'function' ? next(slots[index]) : next }]
+    },
+    useRef(initial) {
+      const index = cursor++
+      if (!(index in slots)) slots[index] = { current: initial }
+      return slots[index]
+    },
+    useEffect() { cursor += 1 },
+    useLayoutEffect() { cursor += 1 },
+    useCallback(fn) { cursor += 1; return fn },
+    useMemo(fn) { cursor += 1; return fn() },
+    /** 每次渲染前把 hook 游标归零。 */
+    __reset() { cursor = 0 },
+  }
+  return React
+}
+
+/** 极简文案实现：按字典插值，缺 key 时回显 key（与宿主行为一致）。 */
+function createTranslate(dicts, locale = 'zh') {
+  const table = dicts[locale]
+  return (key, params) => {
+    const template = table[key] ?? key
+    if (params === undefined) return template
+    return template.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match))
+  }
+}
+
+/**
+ * 加载浏览器 bundle 并执行它导出的 apply。
+ * @param {{mode?: 'turn' | 'step'}} [config] 预置的 localStorage 口径。
+ * @returns 加载结果与测试用的桩。
+ */
+function loadClient(config = {}) {
+  const React = createReactShim()
+  const captured = { id: null, factory: null }
+  const seen = { slots: [], locale: [], effects: [], injected: [], registration: null }
+  const store = new Map()
+  if (config.mode !== undefined) store.set('dsh-tokenspeed-a.mode.v1', config.mode)
+
+  const windowStub = {
+    localStorage: {
+      getItem: key => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)) },
+    },
+    __ModuleLoader__: {
+      load({ id, factory }) {
+        captured.id = id
+        captured.factory = factory
+      },
+    },
+    setInterval: () => 0,
+    clearInterval: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    innerWidth: 1200,
+    innerHeight: 800,
+  }
+  const documentStub = {
+    createElement: () => ({ remove() {} }),
+    head: { appendChild() {} },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    body: {},
+  }
+
+  // eslint-disable-next-line no-new-func -- 浏览器 bundle 是普通脚本，这里按脚本执行
+  new Function('window', 'document', 'console', CLIENT_SOURCE)(windowStub, documentStub, { warn() {}, log() {} })
+
+  const module = captured.factory(request => {
+    if (request === 'react') return React
+    if (request === 'react-dom') return { createPortal: node => ({ type: 'portal', props: { children: node } }) }
+    throw new Error(`unexpected require: ${request}`)
+  })
+
+  const ctx = {
+    effect(fn, label) {
+      seen.effects.push(label)
+      fn()
+    },
+    slots: {
+      inject(slot, callback) {
+        seen.injected.push(slot)
+        seen.slots.push(callback())
+      },
+      register(entryOptions, component) {
+        seen.registration = { options: entryOptions, component }
+        return () => {}
+      },
+    },
+    locale: {
+      register(ns, dicts) {
+        seen.locale.push({ ns, dicts })
+        return () => {}
+      },
+    },
+  }
+
+  return { module, React, ctx, seen, captured, store }
+}
+
+/**
+ * 把 createElement 树摊平成节点列表：函数组件就地展开（本文件的垫片不跑 hook），
+ * Fragment 只展开子节点。
+ */
+function flatten(node, into = [], depth = 0) {
+  if (node === null || node === undefined || node === false || node === true) return into
+  if (Array.isArray(node)) {
+    for (const child of node) flatten(child, into, depth)
+    return into
+  }
+  if (typeof node !== 'object') {
+    into.push({ type: 'text', text: String(node) })
+    return into
+  }
+  if (depth > 16) throw new Error('component tree too deep')
+  if (typeof node.type === 'function') {
+    return flatten(node.type(node.props), into, depth + 1)
+  }
+  if (typeof node.type === 'symbol') {
+    return flatten(node.props ? node.props.children : undefined, into, depth)
+  }
+  into.push({ type: node.type, props: node.props })
+  if (node.props && node.props.children !== undefined) flatten(node.props.children, into, depth)
+  return into
+}
+
+/** 树里所有文本拼起来，用于断言读数。 */
+function textOf(tree) {
+  return flatten(tree).filter(node => node.type === 'text').map(node => node.text).join(' ')
+}
+
+/** 从事件序列折出视图。 */
+function viewFromEvents(events) {
+  const state = events.reduce((current, event) => fold(current, event, options), initialState())
+  return buildView(state, options)
+}
+
+/** 一条模型消息事件。 */
+function message(turn, step, time, firstTokenTime, outputTokens) {
+  return {
+    type: 'assistant/message',
+    time,
+    data: {
+      turn,
+      step,
+      message: { source: { provider: 'p', model: 'm' } },
+      stream: [{ type: 'chunk', time: firstTokenTime, chunk: { type: 'text-delta', index: 0, text: 'a' } }],
+      usage: { outputTokens },
+    },
+  }
+}
+
+/**
+ * 两轮：第 3 轮第 1 步有反馈、第 2 步无反馈；第 4 轮第 1 步有反馈。
+ * 换轮时补出的合计行正是历史里的分隔行。
+ */
+function sampleView() {
+  return viewFromEvents([
+    { type: 'turn/start', time: 1_000, data: { turn: 3 } },
+    { type: 'step/start', time: 1_100, data: { turn: 3, step: 1 } },
+    // 首 token 1_600（TTFT 500ms），消息 3_100 落盘 → 解码 1500ms，1250 token
+    message(3, 1, 3_100, 1_600, 1_250),
+    { type: 'step/end', time: 3_200, data: { turn: 3, step: 1 } },
+    { type: 'step/start', time: 3_300, data: { turn: 3, step: 2 } },
+    { type: 'step/end', time: 3_400, data: { turn: 3, step: 2 } },
+    { type: 'turn/end', time: 3_500, data: { turn: 3 } },
+    { type: 'turn/start', time: 9_000, data: { turn: 4 } },
+    { type: 'step/start', time: 9_100, data: { turn: 4, step: 1 } },
+    message(4, 1, 11_100, 9_600, 600),
+    { type: 'step/end', time: 11_200, data: { turn: 4, step: 1 } },
+  ])
+}
+
+/** 两轮，但本轮最后一步没有任何消息（用于验证"本步"不给数字）。 */
+function missEndingView() {
+  return viewFromEvents([
+    { type: 'turn/start', time: 1_000, data: { turn: 1 } },
+    { type: 'step/start', time: 1_100, data: { turn: 1, step: 1 } },
+    message(1, 1, 3_100, 1_600, 1_250),
+    { type: 'step/end', time: 3_200, data: { turn: 1, step: 1 } },
+    { type: 'turn/end', time: 3_500, data: { turn: 1 } },
+    { type: 'turn/start', time: 9_000, data: { turn: 2 } },
+    { type: 'step/start', time: 9_100, data: { turn: 2, step: 1 } },
+    { type: 'step/end', time: 9_400, data: { turn: 2, step: 1 } },
+  ])
+}
+
+/** 正在生成、还没有任何反馈：第 1 轮第 1 步刚开始。 */
+function generatingView() {
+  return viewFromEvents([
+    { type: 'turn/start', time: 1_000, data: { turn: 1 } },
+    { type: 'step/start', time: 2_000, data: { turn: 1, step: 1 } },
+  ])
+}
+
+test('模块加载：模块 id 与包名一致，并声明所需客户端服务', () => {
+  const { captured, module } = loadClient()
+  assert.equal(captured.id, 'dsh-tokenspeed-a')
+  assert.equal(module.name, 'dsh-tokenspeed-a')
+  assert.deepEqual(module.inject, ['slots', 'locale'])
+})
+
+test('apply()：注册文案、样式与停靠区条目', () => {
+  const { module, ctx, seen } = loadClient()
+  module.apply(ctx)
+
+  assert.deepEqual(seen.locale.map(entry => entry.ns), ['tokenspeed-a'])
+  const dictionaries = seen.locale[0].dicts
+  for (const locale of ['zh', 'en']) {
+    assert.ok(Object.keys(dictionaries[locale]).length > 10, `${locale} 字典应有实际文案`)
+  }
+  // 两个基线语言的 key 必须完全一致，否则切换语言会掉回 key 本身
+  assert.deepEqual(Object.keys(dictionaries.zh).sort(), Object.keys(dictionaries.en).sort())
+
+  assert.deepEqual(seen.injected, ['conversation.composer.dock'])
+  assert.equal(seen.registration.options.name, 'conversation.composer.dock')
+  assert.equal(seen.registration.options.id, 'tokenspeed-a')
+  assert.equal(seen.registration.options.locale, 'tokenspeed-a')
+  assert.equal(typeof seen.registration.component, 'function')
+  assert.deepEqual(seen.effects, ['tokenspeed-a:locale', 'tokenspeed-a:style'])
+})
+
+test('胶囊：本轮口径显示整轮加权速度与口径标签', () => {
+  const { module, React } = loadClient()
+  const view = sampleView()
+  const t = createTranslate(module.DICTIONARIES)
+
+  React.__reset()
+  const tree = module.TokenSpeedPill({ useProjection: () => view, t })
+  const text = textOf(tree)
+  // 600 token / 1.5s = 400 tok/s（合成数据，只验证取数与格式化链路）
+  assert.match(text, /400 tok\/s/)
+  assert.match(text, /本轮/)
+  const button = flatten(tree).find(node => node.type === 'button')
+  assert.equal(button.props['aria-haspopup'], 'dialog')
+  assert.equal(button.props['aria-expanded'], 'false')
+})
+
+test('胶囊：本步口径只取最近结算那一步，无反馈时不显示数字', () => {
+  const { module, React } = loadClient({ mode: 'step' })
+  const t = createTranslate(module.DICTIONARIES)
+
+  React.__reset()
+  const text = textOf(module.TokenSpeedPill({ useProjection: () => missEndingView(), t }))
+  assert.match(text, /本步/)
+  // 最后一步没有 usage：本步口径下应为占位符而不是一个猜出来的数
+  assert.match(text, /— tok\/s/)
+
+  React.__reset()
+  const measured = textOf(module.TokenSpeedPill({ useProjection: () => sampleView(), t }))
+  assert.match(measured, /400 tok\/s/)
+})
+
+test('胶囊：投影缺失或没有任何轮次时整枚隐藏', () => {
+  const { module, React } = loadClient()
+  const t = createTranslate(module.DICTIONARIES)
+
+  React.__reset()
+  assert.equal(module.TokenSpeedPill({ useProjection: () => undefined, t }), null)
+
+  const empty = buildView(initialState(), options)
+  React.__reset()
+  assert.equal(module.TokenSpeedPill({ useProjection: () => empty, t }), null)
+})
+
+test('面板：本轮口径给出轮次、反馈比例、整轮速度与说明', () => {
+  const { module, React } = loadClient()
+  const view = sampleView()
+  const t = createTranslate(module.DICTIONARIES)
+
+  React.__reset()
+  const text = textOf(module.TokenSpeedPanel({
+    view, mode: 'turn', onMode: () => {}, t, now: 12_000, panelRef: { current: null },
+  }))
+  assert.match(text, /输出速度/)
+  assert.match(text, /第 4 轮/)
+  assert.match(text, /1\/1 步有反馈/)
+  assert.match(text, /600/)
+  assert.match(text, /400 tok\/s/)
+  assert.match(text, /本轮用时/)
+  // 说明文案必须出现：面板要讲清"没有反馈就不显示"
+  assert.match(text, /不做字符估算/)
+})
+
+test('面板：本步口径标出位置与结算状态', () => {
+  const { module, React } = loadClient()
+  const t = createTranslate(module.DICTIONARIES)
+
+  React.__reset()
+  const text = textOf(module.TokenSpeedPanel({
+    view: sampleView(), mode: 'step', onMode: () => {}, t, now: 12_000, panelRef: { current: null },
+  }))
+  assert.match(text, /第 4 轮 · 第 1 步/)
+  assert.match(text, /已结算/)
+
+  React.__reset()
+  const missing = textOf(module.TokenSpeedPanel({
+    view: missEndingView(), mode: 'step', onMode: () => {}, t, now: 12_000, panelRef: { current: null },
+  }))
+  assert.match(missing, /第 2 轮 · 第 1 步/)
+  assert.match(missing, /未上报 token/)
+})
+
+test('面板历史（本步口径）：每轮 + 每步组合表，每行带 token / 耗时 / TTFT', () => {
+  const { module, React } = loadClient()
+  const view = sampleView()
+  const t = createTranslate(module.DICTIONARIES)
+
+  React.__reset()
+  const tree = module.TokenSpeedPanel({
+    view, mode: 'step', onMode: () => {}, t, now: 12_000, panelRef: { current: null },
+  })
+  const nodes = flatten(tree)
+  const text = textOf(tree)
+
+  // 表头
+  assert.match(text, /步骤历史/)
+  assert.match(text, /输出 token/)
+  assert.match(text, /生成耗时/)
+  assert.match(text, /TTFT/)
+  // 第 3 轮第 1 步：1.3K token / 1.5秒 / 0.5秒
+  const rows = nodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-line')
+    && !node.props.className.includes('ds-ts-lineHead'))
+  assert.equal(rows.length, 3)
+  const firstRowText = flatten(rows[0]).filter(node => node.type === 'text').map(node => node.text)
+  assert.deepEqual(firstRowText, ['#1', '1.3K', '1.5秒', '0.5秒'])
+  // 第 3 轮第 2 步没有任何反馈：三个格子都是占位符
+  const secondRowText = flatten(rows[1]).filter(node => node.type === 'text').map(node => node.text)
+  assert.deepEqual(secondRowText, ['#2', '—', '—', '—'])
+  // 第 4 轮第 1 步
+  const thirdRowText = flatten(rows[2]).filter(node => node.type === 'text').map(node => node.text)
+  assert.deepEqual(thirdRowText, ['#1', '600', '1.5秒', '0.5秒'])
+})
+
+test('面板历史（本步口径）：轮与轮之间有一行上轮合计（平均值 + 反馈步数）', () => {
+  const { module, React } = loadClient()
+  const view = sampleView()
+  const t = createTranslate(module.DICTIONARIES)
+
+  React.__reset()
+  const text = textOf(module.TokenSpeedPanel({
+    view, mode: 'step', onMode: () => {}, t, now: 12_000, panelRef: { current: null },
+  }))
+  // 第 3 轮：1250 token / 1500ms = 833 tok/s，2 步里 1 步有反馈
+  assert.match(text, /第 3 轮/)
+  assert.match(text, /2 步/)
+  assert.match(text, /833 tok\/s/)
+  assert.match(text, /1\.3K tok/)
+  assert.match(text, /TTFT 0\.5秒/)
+  assert.match(text, /1 步无反馈/)
+
+  // 换轮后上一轮的步骤记录没有被销毁：两轮各 1 步 + 1 行合计 = 4 条历史
+  assert.equal(view.recent.length, 4)
+  assert.deepEqual(view.recent.map(entry => entry.kind), ['step', 'step', 'turn', 'step'])
+})
+
+test('面板历史（本轮口径）：只显示每轮汇总表，不列步骤', () => {
+  const { module, React } = loadClient()
+  const view = sampleView()
+  const t = createTranslate(module.DICTIONARIES)
+
+  React.__reset()
+  const tree = module.TokenSpeedPanel({
+    view, mode: 'turn', onMode: () => {}, t, now: 12_000, panelRef: { current: null },
+  })
+  const nodes = flatten(tree)
+  const text = textOf(tree)
+
+  // 本轮口径的历史区只有「每轮」表：没有「步骤历史」、没有 #步号行
+  assert.match(text, /每轮/)
+  assert.doesNotMatch(text, /步骤历史/)
+  const lineRows = nodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-line')
+    && !node.props.className.includes('ds-ts-lineHead'))
+  assert.equal(lineRows.length, 0)
+  const turnRows = nodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-turnRow')
+    && !node.props.className.includes('ds-ts-lineHead'))
+  assert.equal(turnRows.length, 2)
+  // 第 3 轮合计：2 步 / 1.3K token / 1.5秒 / 0.5秒 TTFT / 833 tok/s
+  const firstTurnText = flatten(turnRows[0]).filter(node => node.type === 'text').map(node => node.text)
+  assert.deepEqual(firstTurnText, ['第 3 轮', '2 步', '1.3K', '1.5秒', '0.5秒', '833 tok/s'])
+  // 第 4 轮（当前轮）：1 步 / 600 token ...
+  const secondTurnText = flatten(turnRows[1]).filter(node => node.type === 'text').map(node => node.text)
+  assert.deepEqual(secondTurnText, ['第 4 轮', '1 步', '600', '1.5秒', '0.5秒', '400 tok/s'])
+  assert.equal(turnRows[1].props['data-current'], '1')
+  assert.equal(turnRows[0].props['data-current'], '0')
+  // 表头六列
+  const head = nodes.find(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-turnRow') && node.props.className.includes('ds-ts-lineHead'))
+  const headText = flatten(head).filter(node => node.type === 'text').map(node => node.text)
+  assert.deepEqual(headText, ['轮次', '步数', '输出 token', '生成耗时', 'TTFT', '平均速度'])
+})
+
+test('面板历史（本轮口径）：旧宿主没有 turnHistory 时从 recent 的轮合计行兜底', () => {
+  const { module, React } = loadClient()
+  const t = createTranslate(module.DICTIONARIES)
+  const view = { ...sampleView() }
+  delete view.turnHistory          // 模拟还没 reload 的旧宿主（没有新字段）
+  assert.equal(Array.isArray(view.recent), true)
+
+  React.__reset()
+  const nodes = flatten(module.TokenSpeedPanel({
+    view, mode: 'turn', onMode: () => {}, t, now: 12_000, panelRef: { current: null },
+  }))
+  const turnRows = nodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-turnRow')
+    && !node.props.className.includes('ds-ts-lineHead'))
+  // 兜底：recent 里的一条旧轮合计 + 用 turnStats 现拼的当前轮
+  assert.equal(turnRows.length, 2)
+  const texts = turnRows.map(row => flatten(row).filter(node => node.type === 'text').map(node => node.text))
+  assert.deepEqual(texts[0], ['第 3 轮', '2 步', '1.3K', '1.5秒', '0.5秒', '833 tok/s'])
+  assert.deepEqual(texts[1], ['第 4 轮', '1 步', '600', '1.5秒', '0.5秒', '400 tok/s'])
+})
+
+test('面板历史：本轮口径下无反馈的轮在行上给出提示', () => {
+  const { module, React } = loadClient()
+  const t = createTranslate(module.DICTIONARIES)
+
+  React.__reset()
+  const nodes = flatten(module.TokenSpeedPanel({
+    view: sampleView(), mode: 'turn', onMode: () => {}, t, now: 12_000, panelRef: { current: null },
+  }))
+  const turnRows = nodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-turnRow') && !node.props.className.includes('ds-ts-lineHead'))
+  assert.equal(turnRows[0].props.title, '1 步无反馈')
+  assert.equal(turnRows[1].props.title, undefined)
+})
+
+test('面板历史：不再渲染进度条', () => {
+  const { module, React } = loadClient()
+  const t = createTranslate(module.DICTIONARIES)
+
+  React.__reset()
+  const nodes = flatten(module.TokenSpeedPanel({
+    view: sampleView(), mode: 'step', onMode: () => {}, t, now: 12_000, panelRef: { current: null },
+  }))
+  const barNodes = nodes.filter(node => typeof node.props?.className === 'string'
+    && (node.props.className.includes('ds-ts-bar') || node.props.style?.width !== undefined))
+  assert.deepEqual(barNodes, [])
+})
+
+test('面板：生成中提示哪一步在跑、已经跑了多久', () => {
+  const { module, React } = loadClient()
+  const view = generatingView()
+  const t = createTranslate(module.DICTIONARIES)
+  assert.equal(view.phase, 'generating')
+
+  React.__reset()
+  const text = textOf(module.TokenSpeedPanel({
+    view, mode: 'turn', onMode: () => {}, t, now: view.openStartedAt + 12_300, panelRef: { current: null },
+  }))
+  assert.match(text, /第 1 步生成中/)
+  assert.match(text, /已进行 12\.3秒/)
+  // 还没有任何可用反馈时，速度就是占位符
+  assert.match(text, /—/)
+})
+
+test('面板：步骤历史在最上方（口径按钮之前），两个板块之间有横线分隔', () => {
+  const { module, React } = loadClient()
+  const t = createTranslate(module.DICTIONARIES)
+
+  for (const mode of ['step', 'turn']) {
+    React.__reset()
+    const nodes = flatten(module.TokenSpeedPanel({
+      view: sampleView(), mode, onMode: () => {}, t, now: 12_000, panelRef: { current: null },
+    }))
+    const headIndex = nodes.findIndex(node => node.props?.className === 'ds-ts-head')
+    const historyIndex = nodes.findIndex(node => node.props?.className === 'ds-ts-history')
+    const modesIndex = nodes.findIndex(node => node.props?.className === 'ds-ts-modes')
+    const rowsIndex = nodes.findIndex(node => node.props?.className === 'ds-ts-rows')
+    // 顺序：标题 → 步骤历史 → 分隔线 → 口径按钮 → 明细块
+    assert.ok(headIndex >= 0 && headIndex < historyIndex)
+    assert.ok(historyIndex < modesIndex, `${mode}: history 应在口径按钮之前`)
+    assert.ok(modesIndex < rowsIndex, `${mode}: 口径按钮应在明细块之前`)
+    const ruleIndex = nodes.findIndex(node => node.props?.className?.includes('ds-ts-rule-mid'))
+    assert.ok(ruleIndex > historyIndex && ruleIndex < modesIndex, `${mode}: 两个板块之间要有横线`)
+  }
+})
+
+test('面板：口径按钮回调到上层，用于切换并落盘', () => {
+  const { module, React } = loadClient()
+  const t = createTranslate(module.DICTIONARIES)
+  const chosen = []
+
+  React.__reset()
+  const tree = module.TokenSpeedPanel({
+    view: sampleView(), mode: 'turn', onMode: mode => chosen.push(mode), t, now: 12_000, panelRef: { current: null },
+  })
+  const buttons = flatten(tree).filter(node => node.type === 'button')
+  assert.equal(buttons.length, 2)
+  assert.equal(buttons[0].props['aria-pressed'], 'false')
+  assert.equal(buttons[1].props['aria-pressed'], 'true')
+  buttons[0].props.onClick()
+  assert.deepEqual(chosen, ['step'])
+})

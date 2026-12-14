@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="Token speed">
+  <!-- 表盘：半圆刻度弧 -->
+  <path d="M6.8 24.5a11.2 11.2 0 0 1 22.4 0" stroke="#4C86EA" stroke-width="3.2" stroke-linecap="round"/>
+  <!-- 三处刻度 -->
+  <path d="M18 13.3v3.1" stroke="#9DBBF6" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M10.2 16.6l2.2 2.2" stroke="#9DBBF6" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M25.8 16.6l-2.2 2.2" stroke="#9DBBF6" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- 指针与转轴 -->
+  <path d="M18 24.5 23.9 17.3" stroke="#1C4EA6" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="18" cy="24.5" r="2.3" fill="#2F6FED"/>
+</svg>

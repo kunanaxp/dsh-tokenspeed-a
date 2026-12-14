@@ -1,0 +1,9 @@
+# 本地 bundle 层：`dsh plugin add`（或 plugin_manager 的 install_bundle）把这一行并入
+# profile 的 patch。行按包名解析，所以装进 profile 的那一份就是实际运行的代码。
+- insert:
+    - id: tokenspeed-a
+      name: dsh-tokenspeed-a
+      # 两个旋钮都可以省略，默认值见 README：
+      # config:
+      #   maxEntries: 120    # 历史流水最多保留多少条（步骤 + 轮合计）
+      #   recentLimit: 12    # 面板"步骤历史"最多列出几条

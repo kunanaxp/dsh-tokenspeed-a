@@ -1,0 +1,62 @@
+{
+  "name": "dsh-tokenspeed-a",
+  "version": "0.2.4",
+  "description": "Per-session output speed (tok/s) for DeepSeek Harness: exact per-step and per-turn readings taken from provider-reported usage, with cross-turn step history in a composer-dock pill.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.2-rc.1 <0.3.0 || >=0.3.0-rc.1 <0.4.0-0"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "token",
+    "throughput",
+    "projection"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kunanaxp/dsh-tokenspeed-a.git"
+  },
+  "homepage": "https://github.com/kunanaxp/dsh-tokenspeed-a#readme",
+  "bugs": {
+    "url": "https://github.com/kunanaxp/dsh-tokenspeed-a/issues"
+  },
+  "author": "kunanaxp"
+}
