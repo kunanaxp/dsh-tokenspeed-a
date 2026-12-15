@@ -402,6 +402,8 @@ test('面板历史（本步口径）：每轮 + 每步组合表，每行带 toke
   const turnRows = nodes.filter(node => typeof node.props?.className === 'string'
     && node.props.className.includes('ds-ts-turnLine'))
   assert.equal(turnRows.length, 1)
+  // 后面只跟着第 4 轮第 1 步（而且它就是最后一行）：不画分割线，避免贴着底部分隔线
+  assert.equal(turnRows[0].props.className.includes('ds-ts-turnBreak'), false)
   const turnCells = flatten(turnRows[0]).filter(node => node.type === 'td')
   assert.equal(turnCells.length, 6)
   assert.deepEqual(turnCells.map(cell => textOf(cell)),
@@ -433,6 +435,66 @@ test('面板历史（本步口径）：轮合计行与步骤行共用表头，�
   // 换轮后上一轮的步骤记录没有被销毁：两轮各 1 步 + 1 行合计 = 4 条历史
   assert.equal(view.recent.length, 4)
   assert.deepEqual(view.recent.map(entry => entry.kind), ['step', 'step', 'turn', 'step'])
+})
+
+test('面板历史（本步口径）：轮合计在历史末尾时不画分割线，避免叠出两条线', () => {
+  const { module, React } = loadClient()
+  const t = createTranslate(module.DICTIONARIES)
+  // 第 1 轮结束、第 2 轮刚开始还没有步骤：窗口是 [step, turn]，轮合计就是最后一行
+  const view = viewFromEvents([
+    { type: 'turn/start', time: 1_000, data: { turn: 1 } },
+    { type: 'step/start', time: 1_100, data: { turn: 1, step: 1 } },
+    message(1, 1, 2_000, 1_500, 30),
+    { type: 'step/end', time: 2_100, data: { turn: 1, step: 1 } },
+    { type: 'turn/end', time: 2_200, data: { turn: 1 } },
+    { type: 'turn/start', time: 5_000, data: { turn: 2 } },
+  ])
+  assert.deepEqual(view.recent.map(entry => entry.kind), ['step', 'turn'])
+
+  React.__reset()
+  const nodes = flatten(module.TokenSpeedPanel({
+    view, mode: 'step', onMode: () => {}, t, now: 6_000, panelRef: { current: null },
+  }))
+  const turnRows = nodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-turnLine'))
+  assert.equal(turnRows.length, 1)
+  assert.equal(turnRows[0].props.className.includes('ds-ts-turnBreak'), false)
+  assert.equal(nodes.some(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-turnBreak')), false)
+})
+
+test('面板历史（本步口径）：轮合计之后是多于一行步骤时，分割线画在轮合计下方', () => {
+  const { module, React } = loadClient()
+  const t = createTranslate(module.DICTIONARIES)
+  const view = viewFromEvents([
+    { type: 'turn/start', time: 1_000, data: { turn: 1 } },
+    { type: 'step/start', time: 1_100, data: { turn: 1, step: 1 } },
+    message(1, 1, 2_000, 1_500, 100),
+    { type: 'step/end', time: 2_100, data: { turn: 1, step: 1 } },
+    { type: 'turn/end', time: 2_200, data: { turn: 1 } },
+    { type: 'turn/start', time: 5_000, data: { turn: 2 } },
+    { type: 'step/start', time: 5_100, data: { turn: 2, step: 1 } },
+    message(2, 1, 6_000, 5_500, 20),
+    { type: 'step/end', time: 6_100, data: { turn: 2, step: 1 } },
+    { type: 'step/start', time: 6_200, data: { turn: 2, step: 2 } },
+    message(2, 2, 7_000, 6_500, 10),
+    { type: 'step/end', time: 7_100, data: { turn: 2, step: 2 } },
+  ])
+  assert.deepEqual(view.recent.map(entry => entry.kind), ['step', 'turn', 'step', 'step'])
+
+  React.__reset()
+  const nodes = flatten(module.TokenSpeedPanel({
+    view, mode: 'step', onMode: () => {}, t, now: 8_000, panelRef: { current: null },
+  }))
+  const rows = nodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-line')
+    && !node.props.className.includes('ds-ts-lineHead'))
+  // 表格顺序：轮 1 的步骤 → 轮 1 合计（带分割线） → 轮 2 的步骤
+  assert.deepEqual(rows.map(row => row.props.className.includes('ds-ts-turnLine') ? 'turn' : 'step'),
+    ['step', 'turn', 'step', 'step'])
+  assert.equal(rows[1].props.className.includes('ds-ts-turnBreak'), true)
+  assert.equal(rows[0].props.className.includes('ds-ts-turnBreak'), false)
+  assert.equal(rows[2].props.className.includes('ds-ts-turnBreak'), false)
 })
 
 test('面板历史（本轮口径）：只显示每轮汇总表，不列步骤', () => {

@@ -75,7 +75,7 @@ window.__ModuleLoader__.load({
 .ds-ts-num{color:var(--dsw-alias-label-secondary)}
 .ds-ts-line[data-miss="1"] .ds-ts-num{color:var(--dsw-alias-label-tertiary)}
 .ds-ts-line[data-current="1"] .ds-ts-idx{color:var(--dsw-alias-label-primary);font-weight:600}
-.ds-ts-turnLine td{padding-top:5px;border-top:0.5px solid var(--dsw-alias-border-l2)}
+.ds-ts-turnLine.ds-ts-turnBreak td{padding-bottom:5px;border-bottom:0.5px solid var(--dsw-alias-border-l2)}
 .ds-ts-turnCell{font-size:11px;font-weight:600;line-height:17px;color:var(--dsw-alias-label-secondary)}
 .ds-ts-turnIdx{font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .ds-ts-turnRow[data-current="1"] .ds-ts-turnIdx{color:var(--dsw-alias-label-primary);font-weight:600}
@@ -514,13 +514,17 @@ window.__ModuleLoader__.load({
       // 各自占一行、列对齐——轮行首列合并成"N 轮(步数)"，其余按列给出模型用时/
       // 工具用时/TTFT/速度。表格只发布事实与格式，不做估算：拿不到的格子就是"—"。
       const recent = Array.isArray(view.recent) ? view.recent : []
-      const stepHistoryRows = recent.flatMap(entry => {
+      const stepHistoryRows = recent.map((entry, index) => {
         if (entry?.kind === 'turn') {
           const entrySpeed = speedOf(entry.tokens, entry.decodeMs)
           const ttft = entry.ttftSteps > 0 ? formatDuration(entry.ttftMs / entry.ttftSteps, t) : t('value.none')
-          return [h('tr', {
+          // 分割线画在轮合计之后、下一轮第一步之前；只有后面确实跟着步骤行、且
+          // 该步骤行之后还有内容时才画。否则轮合计+一条孤零零的"第一步"正好贴着
+          // 面板底部的区块分隔线，会叠出两条横线。
+          const breakAfter = recent[index + 1]?.kind === 'step' && index + 2 < recent.length
+          return h('tr', {
             key: `t${entry.turn}`,
-            className: 'ds-ts-line ds-ts-turnLine',
+            className: `ds-ts-line ds-ts-turnLine${breakAfter ? ' ds-ts-turnBreak' : ''}`,
             title: entry.missed > 0 ? t('history.missed', { count: entry.missed }) : undefined,
           },
           h('td', { className: 'ds-ts-turnCell' }, t('history.turnCell', { turn: entry.turn, steps: entry.steps })),
@@ -529,12 +533,12 @@ window.__ModuleLoader__.load({
           h('td', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
           h('td', { className: 'ds-ts-num' }, ttft),
           h('td', { className: 'ds-ts-num' },
-            entrySpeed === null ? t('value.none') : t('pill.tps', { tps: formatRate(entrySpeed) })))]
+            entrySpeed === null ? t('value.none') : t('pill.tps', { tps: formatRate(entrySpeed) })))
         }
         const missReason = entry.miss === 'no-timing' ? t('miss.no-timing') : t('miss.no-usage')
         const isCurrent = view.turn === entry.turn && view.step === entry.step
         const entrySpeed = speedOf(entry.tokens, entry.decodeMs)
-        return [h('tr', {
+        return h('tr', {
           key: `s${entry.turn}-${entry.step}`,
           className: 'ds-ts-line',
           'data-miss': entry.miss === null || entry.miss === undefined ? '0' : '1',
@@ -548,7 +552,7 @@ window.__ModuleLoader__.load({
         h('td', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
         h('td', { className: 'ds-ts-num' }, durationReading(entry.ttftMs, t)),
         h('td', { className: 'ds-ts-num' },
-          entrySpeed === null ? t('value.none') : t('pill.tps', { tps: formatRate(entrySpeed) })))]
+          entrySpeed === null ? t('value.none') : t('pill.tps', { tps: formatRate(entrySpeed) })))
       })
 
       // 「本轮」口径只显示每轮：一行一轮，不列步骤。已结束轮来自 turnHistory（旧宿主用兜底），

@@ -74,4 +74,4 @@ dsh plugin add dsh-tokenspeed-a
 
 ## 开发
 
-`node --test test/`（42 个用例）跑单测。`index.js` 是宿主侧，`client.js` 是浏览器侧，`src/fold.js` 是零依赖的纯折叠。设计上参考了 `dsh-global-tps`、`dsh-live-token-stats` 和内核的 `sessionStats`——借了槽位、投影与时间口径的写法，没借它们的估算算法。
+`node --test test/`（44 个用例）跑单测。`index.js` 是宿主侧，`client.js` 是浏览器侧，`src/fold.js` 是零依赖的纯折叠。设计上参考了 `dsh-global-tps`、`dsh-live-token-stats` 和内核的 `sessionStats`——借了槽位、投影与时间口径的写法，没借它们的估算算法。
