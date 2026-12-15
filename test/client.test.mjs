@@ -471,7 +471,10 @@ test('面板历史（本步口径）：轮合计之后是多于一行步骤时�
     { type: 'step/start', time: 1_100, data: { turn: 1, step: 1 } },
     message(1, 1, 2_000, 1_500, 100),
     { type: 'step/end', time: 2_100, data: { turn: 1, step: 1 } },
-    { type: 'turn/end', time: 2_200, data: { turn: 1 } },
+    { type: 'step/start', time: 2_200, data: { turn: 1, step: 2 } },
+    message(1, 2, 3_000, 2_600, 50),
+    { type: 'step/end', time: 3_100, data: { turn: 1, step: 2 } },
+    { type: 'turn/end', time: 3_200, data: { turn: 1 } },
     { type: 'turn/start', time: 5_000, data: { turn: 2 } },
     { type: 'step/start', time: 5_100, data: { turn: 2, step: 1 } },
     message(2, 1, 6_000, 5_500, 20),
@@ -480,7 +483,7 @@ test('面板历史（本步口径）：轮合计之后是多于一行步骤时�
     message(2, 2, 7_000, 6_500, 10),
     { type: 'step/end', time: 7_100, data: { turn: 2, step: 2 } },
   ])
-  assert.deepEqual(view.recent.map(entry => entry.kind), ['step', 'turn', 'step', 'step'])
+  assert.deepEqual(view.recent.map(entry => entry.kind), ['step', 'step', 'turn', 'step', 'step'])
 
   React.__reset()
   const nodes = flatten(module.TokenSpeedPanel({
@@ -491,10 +494,80 @@ test('面板历史（本步口径）：轮合计之后是多于一行步骤时�
     && !node.props.className.includes('ds-ts-lineHead'))
   // 表格顺序：轮 1 的步骤 → 轮 1 合计（带分割线） → 轮 2 的步骤
   assert.deepEqual(rows.map(row => row.props.className.includes('ds-ts-turnLine') ? 'turn' : 'step'),
-    ['step', 'turn', 'step', 'step'])
-  assert.equal(rows[1].props.className.includes('ds-ts-turnBreak'), true)
+    ['step', 'step', 'turn', 'step', 'step'])
+  assert.equal(rows[2].props.className.includes('ds-ts-turnBreak'), true)
   assert.equal(rows[0].props.className.includes('ds-ts-turnBreak'), false)
-  assert.equal(rows[2].props.className.includes('ds-ts-turnBreak'), false)
+  assert.equal(rows[3].props.className.includes('ds-ts-turnBreak'), false)
+})
+
+test('面板历史（本步口径）：单步轮与轮合计合成一行；无反馈的轮 token 显示占位符', () => {
+  const { module, React } = loadClient()
+  const t = createTranslate(module.DICTIONARIES)
+  // 第 1 轮只有一步且被中断（没有 usage）；第 2 轮正常两步
+  const view = viewFromEvents([
+    { type: 'turn/start', time: 1_000, data: { turn: 1 } },
+    { type: 'step/start', time: 1_000, data: { turn: 1, step: 1 } },
+    {
+      type: 'assistant/message',
+      time: 2_000,
+      data: {
+        turn: 1,
+        step: 1,
+        message: { source: { provider: 'p', model: 'm' } },
+        stream: [{ type: 'chunk', time: 1_500, chunk: { type: 'text-delta', index: 0, text: 'a' } }],
+        interrupted: true,
+      },
+    },
+    { type: 'step/end', time: 2_100, data: { turn: 1, step: 1 } },
+    { type: 'turn/end', time: 2_200, data: { turn: 1 } },
+    { type: 'turn/start', time: 3_000, data: { turn: 2 } },
+    { type: 'step/start', time: 3_100, data: { turn: 2, step: 1 } },
+    message(2, 1, 4_000, 3_500, 10),
+    { type: 'step/end', time: 4_100, data: { turn: 2, step: 1 } },
+    { type: 'step/start', time: 4_200, data: { turn: 2, step: 2 } },
+    message(2, 2, 5_000, 4_500, 20),
+    { type: 'step/end', time: 5_100, data: { turn: 2, step: 2 } },
+  ])
+  // 数据里两条都在：被中断的单步 + 它的轮合计
+  assert.deepEqual(view.recent.map(entry => entry.kind), ['step', 'turn', 'step', 'step'])
+  assert.equal(view.recent[0].miss, 'no-usage')
+
+  React.__reset()
+  const nodes = flatten(module.TokenSpeedPanel({
+    view, mode: 'step', onMode: () => {}, t, now: 6_000, panelRef: { current: null },
+  }))
+  const rows = nodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-line')
+    && !node.props.className.includes('ds-ts-lineHead'))
+  // 单步轮的步骤行被合并进轮合计行，只剩 1 条轮行 + 第 2 轮的两步
+  assert.deepEqual(rows.map(row => row.props.className.includes('ds-ts-turnLine') ? 'turn' : 'step'),
+    ['turn', 'step', 'step'])
+  const turnCells = flatten(rows[0]).filter(node => node.type === 'td').map(cell => textOf(cell))
+  // 1 轮(1步) / token —（没有 usage，不是 0）/ 模型 1秒 / 工具 — / TTFT 0.5秒 / 速度 —
+  assert.deepEqual(turnCells, ['1 轮(1步)', '—', '1秒', '—', '0.5秒', '—'])
+  assert.equal(rows[0].props.title, '1 步无反馈')
+  // 第 2 轮的步骤照常保留
+  assert.deepEqual(
+    rows.slice(1).map(row => flatten(row).filter(node => node.type === 'td').map(cell => textOf(cell))),
+    [
+      ['#1', '10', '0.9秒', '—', '0.4秒', '20 tok/s'],
+      ['#2', '20', '0.8秒', '—', '0.3秒', '40 tok/s'],
+    ],
+  )
+
+  // 「本轮」表里，没有任何有反馈步骤的轮也不再显示假的 0 token
+  React.__reset()
+  const turnNodes = flatten(module.TokenSpeedPanel({
+    view, mode: 'turn', onMode: () => {}, t, now: 6_000, panelRef: { current: null },
+  }))
+  const turnRows = turnNodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-turnRow')
+    && !node.props.className.includes('ds-ts-lineHead'))
+  assert.equal(turnRows.length, 2)
+  assert.deepEqual(
+    flatten(turnRows[0]).filter(node => node.type === 'td').map(cell => textOf(cell)),
+    ['第 1 轮', '1 步', '—', '1秒', '—', '0.5秒', '—'],
+  )
 })
 
 test('面板历史（本轮口径）：只显示每轮汇总表，不列步骤', () => {

@@ -514,21 +514,29 @@ window.__ModuleLoader__.load({
       // 各自占一行、列对齐——轮行首列合并成"N 轮(步数)"，其余按列给出模型用时/
       // 工具用时/TTFT/速度。表格只发布事实与格式，不做估算：拿不到的格子就是"—"。
       const recent = Array.isArray(view.recent) ? view.recent : []
-      const stepHistoryRows = recent.map((entry, index) => {
+      // 单步轮只有一步时，它的步骤行和紧随其后的轮合计行数值完全一样，合成一行显示：
+      // 省掉步骤行，只留带 "N 轮(1步)" 的轮合计行，免得看起来像重复的两行。
+      const historyEntries = recent.filter((entry, index) => {
+        if (entry?.kind !== 'step') return true
+        const next = recent[index + 1]
+        return !(next?.kind === 'turn' && next.turn === entry.turn && next.steps === 1)
+      })
+      const stepHistoryRows = historyEntries.map((entry, index) => {
         if (entry?.kind === 'turn') {
           const entrySpeed = speedOf(entry.tokens, entry.decodeMs)
           const ttft = entry.ttftSteps > 0 ? formatDuration(entry.ttftMs / entry.ttftSteps, t) : t('value.none')
           // 分割线画在轮合计之后、下一轮第一步之前；只有后面确实跟着步骤行、且
           // 该步骤行之后还有内容时才画。否则轮合计+一条孤零零的"第一步"正好贴着
           // 面板底部的区块分隔线，会叠出两条横线。
-          const breakAfter = recent[index + 1]?.kind === 'step' && index + 2 < recent.length
+          const breakAfter = historyEntries[index + 1]?.kind === 'step' && index + 2 < historyEntries.length
           return h('tr', {
             key: `t${entry.turn}`,
             className: `ds-ts-line ds-ts-turnLine${breakAfter ? ' ds-ts-turnBreak' : ''}`,
             title: entry.missed > 0 ? t('history.missed', { count: entry.missed }) : undefined,
           },
           h('td', { className: 'ds-ts-turnCell' }, t('history.turnCell', { turn: entry.turn, steps: entry.steps })),
-          h('td', { className: 'ds-ts-num' }, formatCompactTokens(entry.tokens, t)),
+          // 整轮都没有拿到 usage 时，token 数是未知而不是 0，按"没有反馈就不显示数字"给占位符。
+          h('td', { className: 'ds-ts-num' }, entry.measured > 0 ? formatCompactTokens(entry.tokens, t) : t('value.none')),
           h('td', { className: 'ds-ts-num' }, durationReading(entry.modelMs, t)),
           h('td', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
           h('td', { className: 'ds-ts-num' }, ttft),
@@ -570,7 +578,7 @@ window.__ModuleLoader__.load({
         },
         h('td', { className: 'ds-ts-turnIdx' }, t('value.turn', { turn: entry.turn })),
         h('td', { className: 'ds-ts-num' }, t('history.steps', { count: entry.steps })),
-        h('td', { className: 'ds-ts-num' }, formatCompactTokens(entry.tokens, t)),
+        h('td', { className: 'ds-ts-num' }, entry.measured > 0 ? formatCompactTokens(entry.tokens, t) : t('value.none')),
         h('td', { className: 'ds-ts-num' }, durationReading(entry.modelMs, t)),
         h('td', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
         h('td', { className: 'ds-ts-num' }, ttft),
