@@ -189,8 +189,22 @@ function message(turn, step, time, firstTokenTime, outputTokens) {
   }
 }
 
+/** 一条工具调用事件。 */
+function toolCall(turn, step, time, callId, name = 'read') {
+  return { type: 'tool/call', time, data: { turn, step, callId, name, arguments: '{}' } }
+}
+
+/** 一条工具结果事件。 */
+function toolResult(turn, step, time, callId) {
+  return {
+    type: 'tool/result',
+    time,
+    data: { turn, step, message: { role: 'tool', source: { kind: 'tool', callId }, content: [] } },
+  }
+}
+
 /**
- * 两轮：第 3 轮第 1 步有反馈、第 2 步无反馈；第 4 轮第 1 步有反馈。
+ * 两轮：第 3 轮第 1 步有反馈并带 150ms 工具调用、第 2 步无反馈；第 4 轮第 1 步有反馈。
  * 换轮时补出的合计行正是历史里的分隔行。
  */
 function sampleView() {
@@ -199,10 +213,13 @@ function sampleView() {
     { type: 'step/start', time: 1_100, data: { turn: 3, step: 1 } },
     // 首 token 1_600（TTFT 500ms），消息 3_100 落盘 → 解码 1500ms，1250 token
     message(3, 1, 3_100, 1_600, 1_250),
-    { type: 'step/end', time: 3_200, data: { turn: 3, step: 1 } },
-    { type: 'step/start', time: 3_300, data: { turn: 3, step: 2 } },
-    { type: 'step/end', time: 3_400, data: { turn: 3, step: 2 } },
-    { type: 'turn/end', time: 3_500, data: { turn: 3 } },
+    // 一次工具调用 150ms → 这一步的工具用时
+    toolCall(3, 1, 3_150, 'c1'),
+    toolResult(3, 1, 3_300, 'c1'),
+    { type: 'step/end', time: 3_400, data: { turn: 3, step: 1 } },
+    { type: 'step/start', time: 3_500, data: { turn: 3, step: 2 } },
+    { type: 'step/end', time: 3_600, data: { turn: 3, step: 2 } },
+    { type: 'turn/end', time: 3_700, data: { turn: 3 } },
     { type: 'turn/start', time: 9_000, data: { turn: 4 } },
     { type: 'step/start', time: 9_100, data: { turn: 4, step: 1 } },
     message(4, 1, 11_100, 9_600, 600),
@@ -317,6 +334,9 @@ test('面板：本轮口径给出轮次、反馈比例、整轮速度与说明',
   assert.match(text, /600/)
   assert.match(text, /400 tok\/s/)
   assert.match(text, /本轮用时/)
+  // 时间明细：模型用时与工具调用用时（不再只给"生成耗时"）
+  assert.match(text, /模型用时/)
+  assert.match(text, /工具调用用时/)
   // 说明文案必须出现：面板要讲清"没有反馈就不显示"
   assert.match(text, /不做字符估算/)
 })
@@ -340,7 +360,7 @@ test('面板：本步口径标出位置与结算状态', () => {
   assert.match(missing, /未上报 token/)
 })
 
-test('面板历史（本步口径）：每轮 + 每步组合表，每行带 token / 耗时 / TTFT', () => {
+test('面板历史（本步口径）：每轮 + 每步组合表，每行带 token / 模型用时 / 工具用时 / TTFT / 速度', () => {
   const { module, React } = loadClient()
   const view = sampleView()
   const t = createTranslate(module.DICTIONARIES)
@@ -355,21 +375,23 @@ test('面板历史（本步口径）：每轮 + 每步组合表，每行带 toke
   // 表头
   assert.match(text, /步骤历史/)
   assert.match(text, /输出 token/)
-  assert.match(text, /生成耗时/)
+  assert.match(text, /模型用时/)
+  assert.match(text, /工具用时/)
   assert.match(text, /TTFT/)
-  // 第 3 轮第 1 步：1.3K token / 1.5秒 / 0.5秒
+  assert.match(text, /速度/)
+  // 第 3 轮第 1 步：1.3K token / 模型 2秒 / 工具 0.2秒 / TTFT 0.5秒 / 833 tok/s
   const rows = nodes.filter(node => typeof node.props?.className === 'string'
     && node.props.className.includes('ds-ts-line')
     && !node.props.className.includes('ds-ts-lineHead'))
   assert.equal(rows.length, 3)
   const firstRowText = flatten(rows[0]).filter(node => node.type === 'text').map(node => node.text)
-  assert.deepEqual(firstRowText, ['#1', '1.3K', '1.5秒', '0.5秒'])
-  // 第 3 轮第 2 步没有任何反馈：三个格子都是占位符
+  assert.deepEqual(firstRowText, ['#1', '1.3K', '2秒', '0.2秒', '0.5秒', '833 tok/s'])
+  // 第 3 轮第 2 步没有任何反馈：格子都是占位符
   const secondRowText = flatten(rows[1]).filter(node => node.type === 'text').map(node => node.text)
-  assert.deepEqual(secondRowText, ['#2', '—', '—', '—'])
+  assert.deepEqual(secondRowText, ['#2', '—', '—', '—', '—', '—'])
   // 第 4 轮第 1 步
   const thirdRowText = flatten(rows[2]).filter(node => node.type === 'text').map(node => node.text)
-  assert.deepEqual(thirdRowText, ['#1', '600', '1.5秒', '0.5秒'])
+  assert.deepEqual(thirdRowText, ['#1', '600', '2秒', '—', '0.5秒', '400 tok/s'])
 })
 
 test('面板历史（本步口径）：轮与轮之间有一行上轮合计（平均值 + 反馈步数）', () => {
@@ -386,6 +408,8 @@ test('面板历史（本步口径）：轮与轮之间有一行上轮合计（�
   assert.match(text, /2 步/)
   assert.match(text, /833 tok\/s/)
   assert.match(text, /1\.3K tok/)
+  assert.match(text, /模型用时 2秒/)
+  assert.match(text, /工具用时 0\.2秒/)
   assert.match(text, /TTFT 0\.5秒/)
   assert.match(text, /1 步无反馈/)
 
@@ -417,19 +441,19 @@ test('面板历史（本轮口径）：只显示每轮汇总表，不列步骤',
     && node.props.className.includes('ds-ts-turnRow')
     && !node.props.className.includes('ds-ts-lineHead'))
   assert.equal(turnRows.length, 2)
-  // 第 3 轮合计：2 步 / 1.3K token / 1.5秒 / 0.5秒 TTFT / 833 tok/s
+  // 第 3 轮合计：2 步 / 1.3K token / 模型 2秒 / 工具 0.2秒 / 0.5秒 TTFT / 833 tok/s
   const firstTurnText = flatten(turnRows[0]).filter(node => node.type === 'text').map(node => node.text)
-  assert.deepEqual(firstTurnText, ['第 3 轮', '2 步', '1.3K', '1.5秒', '0.5秒', '833 tok/s'])
+  assert.deepEqual(firstTurnText, ['第 3 轮', '2 步', '1.3K', '2秒', '0.2秒', '0.5秒', '833 tok/s'])
   // 第 4 轮（当前轮）：1 步 / 600 token ...
   const secondTurnText = flatten(turnRows[1]).filter(node => node.type === 'text').map(node => node.text)
-  assert.deepEqual(secondTurnText, ['第 4 轮', '1 步', '600', '1.5秒', '0.5秒', '400 tok/s'])
+  assert.deepEqual(secondTurnText, ['第 4 轮', '1 步', '600', '2秒', '—', '0.5秒', '400 tok/s'])
   assert.equal(turnRows[1].props['data-current'], '1')
   assert.equal(turnRows[0].props['data-current'], '0')
-  // 表头六列
+  // 表头七列
   const head = nodes.find(node => typeof node.props?.className === 'string'
     && node.props.className.includes('ds-ts-turnRow') && node.props.className.includes('ds-ts-lineHead'))
   const headText = flatten(head).filter(node => node.type === 'text').map(node => node.text)
-  assert.deepEqual(headText, ['轮次', '步数', '输出 token', '生成耗时', 'TTFT', '平均速度'])
+  assert.deepEqual(headText, ['轮次', '步数', '输出 token', '模型用时', '工具用时', 'TTFT', '平均速度'])
 })
 
 test('面板历史（本轮口径）：旧宿主没有 turnHistory 时从 recent 的轮合计行兜底', () => {
@@ -449,8 +473,8 @@ test('面板历史（本轮口径）：旧宿主没有 turnHistory 时从 recent
   // 兜底：recent 里的一条旧轮合计 + 用 turnStats 现拼的当前轮
   assert.equal(turnRows.length, 2)
   const texts = turnRows.map(row => flatten(row).filter(node => node.type === 'text').map(node => node.text))
-  assert.deepEqual(texts[0], ['第 3 轮', '2 步', '1.3K', '1.5秒', '0.5秒', '833 tok/s'])
-  assert.deepEqual(texts[1], ['第 4 轮', '1 步', '600', '1.5秒', '0.5秒', '400 tok/s'])
+  assert.deepEqual(texts[0], ['第 3 轮', '2 步', '1.3K', '2秒', '0.2秒', '0.5秒', '833 tok/s'])
+  assert.deepEqual(texts[1], ['第 4 轮', '1 步', '600', '2秒', '—', '0.5秒', '400 tok/s'])
 })
 
 test('面板历史：本轮口径下无反馈的轮在行上给出提示', () => {

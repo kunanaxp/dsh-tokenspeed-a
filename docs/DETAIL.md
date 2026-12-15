@@ -8,13 +8,13 @@
 
 - **本步**：最近一次结算的步骤（一次模型请求，含它的工具阶段）的生成速度。
 - **本轮**：当前（或上一）轮里所有**有反馈**步骤的解码耗时加权平均速度。
-- 面板明细：输出 token、生成耗时（首 token → 消息落盘）、首字延迟、有反馈的步骤比例、
-  本轮已用时间。
-- **步骤历史（「本步」口径）**：每轮 + 每步的组合表，每行三列事实——输出 token、生成耗时、TTFT；
-  换轮时上一轮的步骤记录不会消失，两轮之间会多出一行**上轮合计**（步数、平均速度、
-  总 token、总耗时、平均首字、无反馈步数）。
-- **每轮汇总（「本轮」口径）**：只显示每轮，一行一轮（轮次 / 步数 / 输出 token / 生成耗时 /
-  TTFT / 平均速度），含已结束轮与当前轮的实时快照；不列步骤。
+- 面板明细：输出 token、模型用时（步开始 → 消息落盘）、工具调用用时（本步调用到结果之和）、
+  首字延迟、有反馈的步骤比例、本轮已用时间。
+- **步骤历史（「本步」口径）**：每轮 + 每步的组合表，每行五个事实——输出 token、模型用时、
+  工具用时、TTFT、速度；换轮时上一轮的步骤记录不会消失，两轮之间会多出一行**上轮合计**
+  （步数、平均速度、总 token、模型/工具用时、平均首字、无反馈步数）。
+- **每轮汇总（「本轮」口径）**：只显示每轮，一行一轮（轮次 / 步数 / 输出 token /
+  模型用时 / 工具用时 / TTFT / 平均速度），含已结束轮与当前轮的实时快照；不列步骤。
 
 ## 数字从哪来
 
@@ -22,10 +22,11 @@
 
 1. **厂商上报的 token**：请求结束时 API 返回的 `usage.outputTokens`，随 `assistant/message`
    一起进会话日志。
-2. **持久化时间戳**：同一条消息内嵌流里首个 token 的时间，与消息落盘时间。
+2. **持久化时间戳**：`step/start`、同一条消息内嵌流里首个 token 的时间、消息落盘时间，以及
+   `tool/call` → `tool/result` 的派发与返回时间。
 
-`速度 = 输出 token ÷ 生成耗时`。这与 DSH 自带的会话统计（composer 上的 `activity`
-胶囊）使用同一套口径，两处读数可以互相对照。
+`速度 = 输出 token ÷ 解码耗时`（首 token → 消息落盘）。模型用时与工具调用用时和 DSH 内置的
+`sessionStats`（`llmMs` / `toolMs`）同一口径，两处读数可以互相对照。
 
 ## 为什么数字会"跳一下"才出来
 
@@ -53,6 +54,8 @@ token 数只能等 API 在请求结束时回送，所以：
 
 - 提供方不上报 usage 时没有速度（设计选择）。
 - 面板里的「本轮用时」按 1 秒粒度刷新。
+- 工具用时逐调用累加，并行调用会把重叠时长算两次（内置统计同样如此）；未返回的调用不计。
+- 被取消/失败的步骤没有落盘消息，模型用时显示「—」。
 - 历史窗口有上限；更久远的记录不在面板里翻页。
 - 只覆盖**输出侧**速度；输入侧与缓存命中请看自带的使用量胶囊。
 
@@ -60,9 +63,9 @@ token 数只能等 API 在请求结束时回送，所以：
 
 A composer-dock pill showing exact output speed (tok/s) for the current step or the current
 turn, computed only from provider-reported `usage` and persisted stream timestamps. History
-follows the selected scope: in Step mode it is a combined turn + step table (tokens, decode
-time, TTFT per step, with a per-turn summary row between turns); in Turn mode it shows only
-one summary row per turn. Nothing is estimated: a step without usage feedback shows dashes and
-stays out of the aggregate. A per-session projection folds committed events in constant time,
-so every session and subagent is measured in the background without touching the streaming
-hot path.
+follows the selected scope: in Step mode it is a combined turn + step table (tokens, model
+time, tool time, TTFT and speed per step, with a per-turn summary row between turns); in Turn
+mode it shows one summary row per turn. Model and tool-call times match DSH's built-in
+`sessionStats`. Nothing is estimated: a step without usage feedback shows dashes and stays out
+of the aggregate. A per-session projection folds committed events in constant time, so every
+session and subagent is measured in the background without touching the streaming hot path.

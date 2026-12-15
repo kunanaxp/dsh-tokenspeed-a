@@ -4,8 +4,9 @@
  * 在 composer 停靠区（输入框下方那一行统计胶囊）加一枚"输出速度"胶囊：
  *   - 胶囊本身显示当前所选口径的速度（本轮 / 本步），生成中带呼吸点；
  *   - 点开是一个与宿主统计弹窗同款的面板，可在「本步」「本轮」之间切换，
- *     并列出本步 / 本轮的 token、生成耗时、首字延迟、有反馈的步骤比例，
- *     以及跨轮的步骤历史（每行三个事实，轮之间有一行上轮合计）。
+ *     并列出本步 / 本轮的 token、模型用时、工具调用用时、首字延迟、有反馈的步骤比例，
+ *     以及跨轮的步骤历史（每行五个事实：输出 token / 模型用时 / 工具用时 / TTFT / 速度，
+ *     轮之间有一行上轮合计）。
  *
  * 数据来自宿主半侧注册的 `tokenSpeed` 投影，客户端只做格式化：
  * 所有数字都是厂商上报的 token 与持久时间戳算出来的既成事实，这里不做任何估算，
@@ -64,7 +65,7 @@ window.__ModuleLoader__.load({
 .ds-ts-hint{margin:8px 0 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .ds-ts-history{margin:0 0 12px}
 .ds-ts-historyTitle{margin:0 0 6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.ds-ts-line{display:grid;grid-template-columns:34px 1fr 1fr 1fr;gap:6px;align-items:baseline;line-height:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ds-ts-line{display:grid;grid-template-columns:34px 1fr 1fr 1fr 1fr 1fr;gap:6px;align-items:baseline;line-height:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ds-ts-lineHead{margin-bottom:2px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .ds-ts-lineHead span:not(:first-child){text-align:right}
 .ds-ts-idx{font-size:11px;color:var(--dsw-alias-label-tertiary)}
@@ -74,7 +75,7 @@ window.__ModuleLoader__.load({
 .ds-ts-turn{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline;margin:6px 0 4px;padding-top:5px;border-top:0.5px solid var(--dsw-alias-border-l2);font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .ds-ts-turnLabel{color:var(--dsw-alias-label-secondary);font-weight:600;white-space:nowrap}
 .ds-ts-turnFacts{min-width:0;overflow-wrap:anywhere}
-.ds-ts-turnRow{display:grid;grid-template-columns:52px 46px 1fr 1fr 1fr 62px;gap:5px;align-items:baseline;line-height:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ds-ts-turnRow{display:grid;grid-template-columns:52px 46px 1fr 1fr 1fr 1fr 62px;gap:5px;align-items:baseline;line-height:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ds-ts-turnRow.ds-ts-lineHead{margin-bottom:2px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .ds-ts-turnIdx{font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .ds-ts-turnRow[data-current="1"] .ds-ts-turnIdx{color:var(--dsw-alias-label-primary);font-weight:600}
@@ -99,7 +100,8 @@ window.__ModuleLoader__.load({
         'panel.generatingElapsed': '第 {step} 步生成中 · 已进行 {elapsed}',
         'row.scope': '位置',
         'row.tokens': '输出 token',
-        'row.decode': '生成耗时',
+        'row.model': '模型用时',
+        'row.tool': '工具调用用时',
         'row.ttft': '首字延迟',
         'row.speed': '平均速度',
         'row.steps': '步骤',
@@ -116,8 +118,12 @@ window.__ModuleLoader__.load({
         'history.title': '步骤历史',
         'history.headStep': '步',
         'history.headTokens': '输出 token',
-        'history.headDecode': '生成耗时',
+        'history.headModel': '模型用时',
+        'history.headTool': '工具用时',
         'history.headTtft': 'TTFT',
+        'history.headSpeed': '速度',
+        'history.model': '模型用时 {value}',
+        'history.tool': '工具用时 {value}',
         'history.turn': '第 {turn} 轮',
         'history.steps': '{count} 步',
         'history.missed': '{count} 步无反馈',
@@ -125,7 +131,8 @@ window.__ModuleLoader__.load({
         'turns.headTurn': '轮次',
         'turns.headSteps': '步数',
         'turns.headTokens': '输出 token',
-        'turns.headDecode': '生成耗时',
+        'turns.headModel': '模型用时',
+        'turns.headTool': '工具用时',
         'turns.headTtft': 'TTFT',
         'turns.headSpeed': '平均速度',
         'unit.tps': 'tok/s',
@@ -153,7 +160,8 @@ window.__ModuleLoader__.load({
         'panel.generatingElapsed': 'Step {step} generating · {elapsed}',
         'row.scope': 'At',
         'row.tokens': 'Output tokens',
-        'row.decode': 'Decode time',
+        'row.model': 'Model time',
+        'row.tool': 'Tool call time',
         'row.ttft': 'First token',
         'row.speed': 'Average speed',
         'row.steps': 'Steps',
@@ -170,8 +178,12 @@ window.__ModuleLoader__.load({
         'history.title': 'Step history',
         'history.headStep': 'Step',
         'history.headTokens': 'Tokens',
-        'history.headDecode': 'Decode',
+        'history.headModel': 'Model',
+        'history.headTool': 'Tools',
         'history.headTtft': 'TTFT',
+        'history.headSpeed': 'Speed',
+        'history.model': 'Model {value}',
+        'history.tool': 'Tools {value}',
         'history.turn': 'Turn {turn}',
         'history.steps': '{count} steps',
         'history.missed': '{count} without feedback',
@@ -179,7 +191,8 @@ window.__ModuleLoader__.load({
         'turns.headTurn': 'Turn',
         'turns.headSteps': 'Steps',
         'turns.headTokens': 'Tokens',
-        'turns.headDecode': 'Decode',
+        'turns.headModel': 'Model',
+        'turns.headTool': 'Tools',
         'turns.headTtft': 'TTFT',
         'turns.headSpeed': 'Avg speed',
         'unit.tps': 'tok/s',
@@ -301,6 +314,16 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 可空时长读数：有数值才格式化，null / undefined 给占位符（0 是真实值，照常显示）。
+     * @param {number | null | undefined} ms 毫秒。
+     * @param {(key: string, params?: object) => string} t 文案座位。
+     * @returns {string} 读数。
+     */
+    function durationReading(ms, t) {
+      return typeof ms === 'number' && Number.isFinite(ms) ? formatDuration(ms, t) : t('value.none')
+    }
+
+    /**
      * 「每轮」列表。新宿主直接用 view.turnHistory；旧宿主还没有这个字段时，
      * 从 view.recent 里的轮合计行 + 当前轮 turnStats 现拼一份同形状的兜底，
      * 这样「本轮」口径的步骤历史不会因为宿主还没换新代码而整块空白。
@@ -320,6 +343,8 @@ window.__ModuleLoader__.load({
         tokens: stats.tokens,
         decodeMs: stats.decodeMs,
         ttftMs: stats.ttftMs,
+        modelMs: stats.modelMs ?? null,
+        toolMs: stats.toolMs ?? null,
         ttftSteps: stats.ttftSteps,
         measured: stats.measured,
         missed: stats.missed,
@@ -379,7 +404,8 @@ window.__ModuleLoader__.load({
      */
     function TokenSpeedPanel({ view, mode, onMode, t, now, panelRef }) {
       const stats = view.turnStats ?? {
-        tokens: 0, decodeMs: 0, ttftMs: 0, ttftSteps: 0, measured: 0, missed: 0, steps: 0,
+        tokens: 0, decodeMs: 0, ttftMs: 0, modelMs: null, toolMs: null,
+        ttftSteps: 0, measured: 0, missed: 0, steps: 0,
       }
       const step = view.stepStats
       const speed = speedFor(view, mode)
@@ -411,10 +437,16 @@ window.__ModuleLoader__.load({
           muted: stats.tokens === 0,
         }))
         rows.push(h(DetailRow, {
-          key: 'decode',
-          label: t('row.decode'),
-          value: stats.decodeMs > 0 ? formatDuration(stats.decodeMs, t) : t('value.none'),
-          muted: stats.decodeMs === 0,
+          key: 'model',
+          label: t('row.model'),
+          value: durationReading(stats.modelMs, t),
+          muted: typeof stats.modelMs !== 'number',
+        }))
+        rows.push(h(DetailRow, {
+          key: 'tool',
+          label: t('row.tool'),
+          value: durationReading(stats.toolMs, t),
+          muted: typeof stats.toolMs !== 'number',
         }))
         rows.push(h(DetailRow, {
           key: 'ttft',
@@ -449,10 +481,16 @@ window.__ModuleLoader__.load({
           muted: !measured,
         }))
         rows.push(h(DetailRow, {
-          key: 'decode',
-          label: t('row.decode'),
-          value: measured && step.decodeMs !== null ? formatDuration(step.decodeMs, t) : t('value.none'),
-          muted: !measured || step?.decodeMs === null,
+          key: 'model',
+          label: t('row.model'),
+          value: hasStep ? durationReading(step.modelMs, t) : t('value.none'),
+          muted: !hasStep || typeof step.modelMs !== 'number',
+        }))
+        rows.push(h(DetailRow, {
+          key: 'tool',
+          label: t('row.tool'),
+          value: hasStep ? durationReading(step.toolMs, t) : t('value.none'),
+          muted: !hasStep || typeof step.toolMs !== 'number',
         }))
         rows.push(h(DetailRow, {
           key: 'ttft',
@@ -474,8 +512,9 @@ window.__ModuleLoader__.load({
       }
       rows.push(h(DetailRow, { key: 'avg', label: t('row.speed'), value: headline, muted: speed === null }))
 
-      // 「本步」口径的历史（每轮 + 每步的组合显示）：每行三个事实（输出 token / 生成耗时 / TTFT），
-      // 轮与轮之间插一行上轮合计。表格只发布事实与格式，不做估算：拿不到的格子就是"—"。
+      // 「本步」口径的历史（每轮 + 每步的组合显示）：每行五个事实（输出 token / 模型用时 /
+      // 工具用时 / TTFT / 速度），轮与轮之间插一行上轮合计。表格只发布事实与格式，
+      // 不做估算：拿不到的格子就是"—"。
       const recent = Array.isArray(view.recent) ? view.recent : []
       const stepHistoryRows = recent.flatMap(entry => {
         if (entry?.kind === 'turn') {
@@ -483,7 +522,12 @@ window.__ModuleLoader__.load({
           const facts = [t('history.steps', { count: entry.steps })]
           if (entrySpeed !== null) facts.push(t('pill.tps', { tps: formatRate(entrySpeed) }))
           facts.push(`${formatCompactTokens(entry.tokens, t)} ${t('unit.tokens')}`)
-          facts.push(formatDuration(entry.decodeMs, t))
+          if (typeof entry.modelMs === 'number') {
+            facts.push(t('history.model', { value: formatDuration(entry.modelMs, t) }))
+          }
+          if (typeof entry.toolMs === 'number') {
+            facts.push(t('history.tool', { value: formatDuration(entry.toolMs, t) }))
+          }
           if (entry.ttftSteps > 0) {
             facts.push(`${t('history.headTtft')} ${formatDuration(entry.ttftMs / entry.ttftSteps, t)}`)
           }
@@ -494,6 +538,7 @@ window.__ModuleLoader__.load({
         }
         const missReason = entry.miss === 'no-timing' ? t('miss.no-timing') : t('miss.no-usage')
         const isCurrent = view.turn === entry.turn && view.step === entry.step
+        const entrySpeed = speedOf(entry.tokens, entry.decodeMs)
         return [h('div', {
           key: `s${entry.turn}-${entry.step}`,
           className: 'ds-ts-line',
@@ -504,10 +549,11 @@ window.__ModuleLoader__.load({
         h('span', { className: 'ds-ts-idx' }, `#${entry.step}`),
         h('span', { className: 'ds-ts-num' },
           entry.tokens === null || entry.tokens === undefined ? t('value.none') : formatCompactTokens(entry.tokens, t)),
+        h('span', { className: 'ds-ts-num' }, durationReading(entry.modelMs, t)),
+        h('span', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
+        h('span', { className: 'ds-ts-num' }, durationReading(entry.ttftMs, t)),
         h('span', { className: 'ds-ts-num' },
-          entry.decodeMs === null || entry.decodeMs === undefined ? t('value.none') : formatDuration(entry.decodeMs, t)),
-        h('span', { className: 'ds-ts-num' },
-          entry.ttftMs === null || entry.ttftMs === undefined ? t('value.none') : formatDuration(entry.ttftMs, t)))]
+          entrySpeed === null ? t('value.none') : t('pill.tps', { tps: formatRate(entrySpeed) })))]
       })
 
       // 「本轮」口径只显示每轮：一行一轮，不列步骤。已结束轮来自 turnHistory（旧宿主用兜底），
@@ -526,7 +572,8 @@ window.__ModuleLoader__.load({
         h('span', { className: 'ds-ts-turnIdx' }, t('value.turn', { turn: entry.turn })),
         h('span', { className: 'ds-ts-num' }, t('history.steps', { count: entry.steps })),
         h('span', { className: 'ds-ts-num' }, formatCompactTokens(entry.tokens, t)),
-        h('span', { className: 'ds-ts-num' }, formatDuration(entry.decodeMs, t)),
+        h('span', { className: 'ds-ts-num' }, durationReading(entry.modelMs, t)),
+        h('span', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
         h('span', { className: 'ds-ts-num' }, ttft),
         h('span', { className: 'ds-ts-num' },
           entrySpeed === null ? t('value.none') : t('pill.tps', { tps: formatRate(entrySpeed) })))
@@ -539,8 +586,10 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ds-ts-line ds-ts-lineHead', 'aria-hidden': true },
             h('span', null, t('history.headStep')),
             h('span', null, t('history.headTokens')),
-            h('span', null, t('history.headDecode')),
-            h('span', null, t('history.headTtft'))),
+            h('span', null, t('history.headModel')),
+            h('span', null, t('history.headTool')),
+            h('span', null, t('history.headTtft')),
+            h('span', null, t('history.headSpeed'))),
           stepHistoryRows))
         : (turnHistoryRows.length === 0 ? null : h('div', { className: 'ds-ts-history' },
           h('p', { className: 'ds-ts-historyTitle' }, t('turns.title')),
@@ -548,7 +597,8 @@ window.__ModuleLoader__.load({
             h('span', null, t('turns.headTurn')),
             h('span', null, t('turns.headSteps')),
             h('span', null, t('turns.headTokens')),
-            h('span', null, t('turns.headDecode')),
+            h('span', null, t('turns.headModel')),
+            h('span', null, t('turns.headTool')),
             h('span', null, t('turns.headTtft')),
             h('span', null, t('turns.headSpeed'))),
           turnHistoryRows))

@@ -46,6 +46,20 @@ function message(turn, step, time, { stream = [], usage, interrupted } = {}) {
   }
 }
 
+/** 一个工具调用事件。 */
+function toolCall(turn, step, time, callId, name = 'read') {
+  return { type: 'tool/call', time, data: { turn, step, callId, name, arguments: '{}' } }
+}
+
+/** 一个工具结果事件（按 callId 与 tool/call 配对）。 */
+function toolResult(turn, step, time, callId) {
+  return {
+    type: 'tool/result',
+    time,
+    data: { turn, step, message: { role: 'tool', source: { kind: 'tool', callId }, content: [] } },
+  }
+}
+
 /** 依次折叠一串事件。 */
 function applyAll(events, opts = options) {
   let state = initialState()
@@ -70,7 +84,8 @@ test('空日志：视图是空闲态且没有任何历史', () => {
   assert.equal(view.stepStats, null)
   assert.deepEqual(view.recent, [])
   assert.deepEqual(view.turnStats, {
-    tokens: 0, decodeMs: 0, ttftMs: 0, ttftSteps: 0, measured: 0, missed: 0, steps: 0,
+    tokens: 0, decodeMs: 0, ttftMs: 0, modelMs: null, toolMs: null,
+    ttftSteps: 0, measured: 0, missed: 0, steps: 0,
   })
   assert.equal(stateSchema.parse(state) !== null, true)
   assert.equal(viewSchema.parse(view) !== null, true)
@@ -190,6 +205,9 @@ test('一步内多条消息（重试后仍落盘）：token 累加，"有反馈"
   assert.equal(state.turnDecodeMs, 1_000)
   assert.equal(state.steps.length, 1)
   assert.equal(state.steps[0].tokens, 100)
+  // 模型用时只算到首条落盘消息（2_000 - 1_000），第二次落盘不重复计
+  assert.equal(state.steps[0].modelMs, 1_000)
+  assert.equal(state.turnModelMs, 1_000)
 })
 
 test('打包增量段（text-chunks）用 time0 + dt 前缀和还原首 token 时间', () => {
@@ -513,6 +531,113 @@ test('配置：步与轮各自有上限；旧 maxEntries / maxTurnSteps 仍可�
   // 超出夹取上限时按上限处理
   assert.equal(resolveOptions({ maxSteps: 999_999 }).maxSteps, 5_000)
   assert.equal(resolveOptions({ maxTurns: 999_999 }).maxTurns, 1_000)
+})
+
+test('模型用时与工具用时：模型=步开始→消息落盘，工具按 callId 配对并每步每轮汇总', () => {
+  const state = applyAll([
+    { type: 'turn/start', time: 1_000, data: { turn: 1 } },
+    { type: 'step/start', time: 1_000, data: { turn: 1, step: 1 } },
+    message(1, 1, 2_400, { stream: [delta(1_400, 'a')], usage: { outputTokens: 200 } }),
+    toolCall(1, 1, 2_500, 'c1'),
+    toolResult(1, 1, 2_800, 'c1'),
+    toolCall(1, 1, 2_900, 'c2'),
+    toolCall(1, 1, 2_950, 'c3'),
+    toolResult(1, 1, 3_100, 'c2'),
+    toolResult(1, 1, 3_200, 'c3'),
+    { type: 'step/end', time: 3_300, data: { turn: 1, step: 1 } },
+    { type: 'step/start', time: 3_400, data: { turn: 1, step: 2 } },
+    message(1, 2, 4_400, { stream: [delta(3_900, 'b')], usage: { outputTokens: 50 } }),
+    toolCall(1, 2, 4_500, 'c4'),
+    toolResult(1, 2, 4_700, 'c4'),
+    { type: 'step/end', time: 4_800, data: { turn: 1, step: 2 } },
+    { type: 'turn/end', time: 4_900, data: { turn: 1 } },
+  ])
+
+  const [first, second] = state.steps
+  // 步 1：模型 1_000→2_400；工具 300+200+250（并行调用逐条累加）；解码仍是首 token→消息
+  assert.equal(first.modelMs, 1_400)
+  assert.equal(first.toolMs, 750)
+  assert.equal(first.decodeMs, 1_000)
+  assert.equal(first.ttftMs, 400)
+  assert.equal(second.modelMs, 1_000)
+  assert.equal(second.toolMs, 200)
+  assert.equal(state.turnModelMs, 2_400)
+  assert.equal(state.turnToolMs, 950)
+
+  const view = buildView(state, options)
+  assert.equal(view.turnStats.modelMs, 2_400)
+  assert.equal(view.turnStats.toolMs, 950)
+  assert.equal(view.stepStats.modelMs, 1_000)
+  assert.equal(view.stepStats.toolMs, 200)
+  assert.equal(view.turnHistory[0].modelMs, 2_400)
+  assert.equal(view.turnHistory[0].toolMs, 950)
+  assert.equal(viewSchema.parse(view).turnStats.modelMs, 2_400)
+
+  // 下一轮开始：上一轮合计行带上模型/工具用时，新一轮的累计从 null 起
+  const next = fold(state, { type: 'turn/start', time: 5_000, data: { turn: 2 } }, options)
+  assert.equal(next.turns[0].modelMs, 2_400)
+  assert.equal(next.turns[0].toolMs, 950)
+  assert.equal(next.turnModelMs, null)
+  assert.equal(next.turnToolMs, null)
+})
+
+test('工具用时：未拿到结果的调用不计入；没有 usage 的步骤照样有模型用时', () => {
+  const state = applyAll([
+    { type: 'turn/start', time: 1_000, data: { turn: 1 } },
+    { type: 'step/start', time: 1_000, data: { turn: 1, step: 1 } },
+    // 没有 usage：miss = no-usage，但模型用时/工具用时仍然可测
+    message(1, 1, 2_000, { stream: [delta(1_500, 'x')] }),
+    toolCall(1, 1, 2_100, 'c1'),
+    toolResult(1, 1, 2_400, 'c1'),
+    { type: 'step/end', time: 2_500, data: { turn: 1, step: 1 } },
+    { type: 'step/start', time: 2_600, data: { turn: 1, step: 2 } },
+    message(1, 2, 3_600, { stream: [delta(3_100, 'y')], usage: { outputTokens: 30 } }),
+    toolCall(1, 2, 3_700, 'c2'),
+    toolCall(1, 2, 3_750, 'c3'),
+    toolResult(1, 2, 3_900, 'c2'),
+    // c3 没有结果：不计入，步骤照常结束
+    { type: 'step/end', time: 4_000, data: { turn: 1, step: 2 } },
+    { type: 'step/start', time: 4_100, data: { turn: 1, step: 3 } },
+    message(1, 3, 5_100, { stream: [delta(4_600, 'z')], usage: { outputTokens: 40 } }),
+    { type: 'step/end', time: 5_200, data: { turn: 1, step: 3 } },
+  ])
+
+  const [first, second, third] = state.steps
+  assert.equal(first.miss, 'no-usage')
+  assert.equal(first.modelMs, 1_000)
+  assert.equal(first.toolMs, 300)
+  assert.equal(second.toolMs, 200)
+  assert.equal(third.modelMs, 1_000)
+  // 没有工具调用 → null（显示"—"），而不是一个假的 0
+  assert.equal(third.toolMs, null)
+  assert.equal(state.turnModelMs, 3_000)
+  assert.equal(state.turnToolMs, 500)
+})
+
+test('进行中的步骤也会实时给出模型/工具用时；未结束的工具调用留在 open 里', () => {
+  let state = applyAll([
+    { type: 'turn/start', time: 1_000, data: { turn: 1 } },
+    { type: 'step/start', time: 1_000, data: { turn: 1, step: 1 } },
+    message(1, 1, 2_000, { stream: [delta(1_500, 'a')], usage: { outputTokens: 20 } }),
+    toolCall(1, 1, 2_100, 'c1'),
+    toolResult(1, 1, 2_300, 'c1'),
+    toolCall(1, 1, 2_400, 'c2'),
+  ])
+
+  const pendingView = buildView(state, options)
+  assert.equal(pendingView.stepStats.pending, true)
+  assert.equal(pendingView.stepStats.modelMs, 1_000)
+  assert.equal(pendingView.stepStats.toolMs, 200)
+  assert.deepEqual(state.open.pendingCalls, { c2: 2_400 })
+
+  // 待积的状态能通过持久化 schema（含动态 callId 字典）
+  assert.equal(stateSchema.parse(state).open.toolMs, 200)
+  assert.equal(viewSchema.parse(pendingView).stepStats.toolMs, 200)
+
+  state = fold(state, toolResult(1, 1, 2_500, 'c2'), options)
+  const settledView = buildView(state, options)
+  assert.equal(settledView.stepStats.toolMs, 300)
+  assert.equal(state.turnToolMs, 300)
 })
 
 test('校验拦住坏数据，并接受两种历史记录', () => {

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Token speed",
-    "description": "Composer-dock output speed for the current step or the whole turn. Step scope shows the combined turn + step history of tokens, decode time and TTFT; turn scope shows only the per-turn summary. Computed only from provider-reported usage and persisted timings; no character-based estimation when feedback is missing.",
+    "description": "Composer-dock output speed for the current step or the whole turn, with per-step and per-turn history of tokens, model time, tool time, TTFT and speed. Computed only from provider-reported usage and persisted timings; no character-based estimation when feedback is missing.",
     "detail": "docs/DETAIL.md"
   }
 }

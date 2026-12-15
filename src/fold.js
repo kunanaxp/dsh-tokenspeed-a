@@ -16,6 +16,15 @@
  * 这与内核 `sessionStats`（composer 上那个 activity 胶囊）的 decode 口径完全一致，
  * 因此本插件给出的整轮数字是同一个定义下的加权平均。
  *
+ * 时间怎么算（与内置 `sessionStats` / 统计页签同一口径）
+ * --------------------------------------------------
+ *   modelMs  = step/start → 该步第一条 assistant/message 落盘（含首字等待与重试等待）
+ *   toolMs   = 本步内每条 tool/call → 对应 tool/result 的墙钟之和（无结果的调用不计；
+ *              并行调用逐条累加，因此可能大于非重叠墙钟——内置统计的已知限制）
+ *   ttftMs   = step/start → 本步最早出现的首个 token（失败尝试里出现过的也算）
+ *   decodeMs = 首个 token → 消息落盘（只用于与厂商 token 算速度）
+ * 轮上的 modelMs / toolMs 是各步对应值之和；一次都没测到就是 null（界面显示"—"）。
+ *
  * 没有反馈怎么办
  * --------------
  * 绝不回落字符估算：usage 缺失、或流里没有可用首 token 时间时，这一步记为
@@ -107,6 +116,10 @@ export function initialState() {
     turnTtftSteps: 0,
     turnMeasured: 0,
     turnMissed: 0,
+    /** 本轮各步模型用时之和；还没有任何一步组装出消息时为 null。 */
+    turnModelMs: null,
+    /** 本轮各步工具调用用时之和；还没有任何一对 tool/call → tool/result 时为 null。 */
+    turnToolMs: null,
     /** 跨轮步骤流水（含 `kind: 'step'`），按时间升序，长度受 maxSteps 约束。 */
     steps: [],
     /** 已结束轮的合计流水（含 `kind: 'turn'`），按时间升序，长度受 maxTurns 约束。 */
@@ -240,6 +253,12 @@ function openStep(turn, step, at) {
     hasUsage: false,
     measured: false,
     interrupted: false,
+    /** 模型用时：step/start → 首条 assistant/message 落盘；还没组装出消息时为 null。 */
+    modelMs: null,
+    /** 本步已配对 tool/call → tool/result 的耗时之和；一对都没配到时为 null。 */
+    toolMs: null,
+    /** 已派发、还没拿到结果的工具调用（callId → 派发时刻）；步骤关闭时随 open 一起丢弃。 */
+    pendingCalls: {},
   }
 }
 
@@ -264,6 +283,8 @@ function startTurn(state, turn, at) {
     turnTtftSteps: 0,
     turnMeasured: 0,
     turnMissed: 0,
+    turnModelMs: null,
+    turnToolMs: null,
   }
 }
 
@@ -295,6 +316,8 @@ function stepEntryOf(open, pending) {
     tokens: measured ? open.tokens : null,
     decodeMs: measured ? open.decodeMs : null,
     ttftMs: open.ttftMs,
+    modelMs: open.modelMs,
+    toolMs: open.toolMs,
     miss: measured ? null : (open.hasUsage ? 'no-timing' : 'no-usage'),
     interrupted: open.interrupted === true,
     pending,
@@ -343,6 +366,8 @@ function summarizeTurn(state, options) {
     tokens: state.turnTokens,
     decodeMs: state.turnDecodeMs,
     ttftMs: state.turnTtftMs,
+    modelMs: state.turnModelMs,
+    toolMs: state.turnToolMs,
     ttftSteps: state.turnTtftSteps,
     measured: state.turnMeasured,
     missed: state.turnMissed,
@@ -422,12 +447,16 @@ export function fold(state, event, options) {
       // 用"本次尝试"而不是"本步最早首 token"，失败重试的空转时间不会被算进解码耗时。
       const decodeMs = first === null ? null : Math.max(0, time - first)
       const measurable = tokens !== null && decodeMs !== null && decodeMs >= 1
+      // 模型用时 = 步骤开始 → 首条落盘消息（含首字等待与重试等待）；重试再次落盘不重复计。
+      const firstMessage = open.modelMs === null
+      const modelMs = firstMessage ? Math.max(0, time - open.startTime) : open.modelMs
 
       const nextOpen = {
         ...open,
         // 一次成功的消息落盘意味着本步生成结束；重试会由 llm/retry-started 重新点亮。
         genStartedAt: null,
         messages: open.messages + 1,
+        modelMs,
         interrupted: open.interrupted === true || data.interrupted === true,
         hasUsage: open.hasUsage || tokens !== null,
         firstTokenTime: first !== null && (open.firstTokenTime === null || first < open.firstTokenTime)
@@ -441,6 +470,7 @@ export function fold(state, event, options) {
       }
 
       const next = { ...state, step: open.step, open: nextOpen }
+      if (firstMessage) next.turnModelMs = (state.turnModelMs ?? 0) + modelMs
       if (measurable) {
         next.turnTokens += tokens
         next.turnDecodeMs += decodeMs
@@ -458,6 +488,38 @@ export function fold(state, event, options) {
         }
       }
       return next
+    }
+
+    case 'tool/call': {
+      const open = state.open
+      const turn = Number(data.turn)
+      const step = Number(data.step)
+      if (open === null || open.turn !== turn || open.step !== step) return state
+      const callId = data.callId
+      if (typeof callId !== 'string' || callId === '') return state
+      // 工具调用只归属它所在的那一步；重复派发同一 callId 时以后到者为准。
+      return {
+        ...state,
+        open: { ...open, pendingCalls: { ...open.pendingCalls, [callId]: time } },
+      }
+    }
+
+    case 'tool/result': {
+      const open = state.open
+      const turn = Number(data.turn)
+      const step = Number(data.step)
+      if (open === null || open.turn !== turn || open.step !== step) return state
+      const callId = data.message?.source?.callId
+      if (typeof callId !== 'string' || !Object.hasOwn(open.pendingCalls, callId)) return state
+      const elapsed = Math.max(0, time - open.pendingCalls[callId])
+      const pendingCalls = { ...open.pendingCalls }
+      delete pendingCalls[callId]
+      // 每次配对逐条累加（并行调用按各自耗时相加，与内置统计同一口径）。
+      return {
+        ...state,
+        open: { ...open, pendingCalls, toolMs: (open.toolMs ?? 0) + elapsed },
+        turnToolMs: (state.turnToolMs ?? 0) + elapsed,
+      }
     }
 
     case 'step/end': {
@@ -546,6 +608,8 @@ function turnEntryOfState(state) {
     tokens: state.turnTokens,
     decodeMs: state.turnDecodeMs,
     ttftMs: state.turnTtftMs,
+    modelMs: state.turnModelMs,
+    toolMs: state.turnToolMs,
     ttftSteps: state.turnTtftSteps,
     measured: state.turnMeasured,
     missed: state.turnMissed,
@@ -591,6 +655,8 @@ export function buildView(state, options) {
       tokens: state.turnTokens,
       decodeMs: state.turnDecodeMs,
       ttftMs: state.turnTtftMs,
+      modelMs: state.turnModelMs,
+      toolMs: state.turnToolMs,
       ttftSteps: state.turnTtftSteps,
       measured: state.turnMeasured,
       missed: state.turnMissed,

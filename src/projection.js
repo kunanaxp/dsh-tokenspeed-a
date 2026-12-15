@@ -20,8 +20,10 @@ export const PROJECTION_KEY = 'tokenSpeed'
  *     已被裁剪掉的历史（一次性成本，日志量级下就是几毫秒）。
  * v4：步骤与轮合计拆成两条独立流水（`steps` / `turns`），各自有上限；旧检查点的
  *     `entries` 流水作废并整段重放，重放后能保留的步骤与轮数都比旧版多。
+ * v5：步骤/轮记录加入模型用时 `modelMs` 与工具调用用时 `toolMs`（与内置
+ *     `sessionStats` 同口径）；旧检查点整段重放补齐这两个字段。
  */
-export const STATE_VERSION = 4
+export const STATE_VERSION = 5
 
 /**
  * 造一个投影定义。

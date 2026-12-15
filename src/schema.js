@@ -155,6 +155,30 @@ export function arrayField(item, label) {
 }
 
 /**
+ * 字符串键字典校验：用来表达「动态 callId → 时间戳」这类对象。
+ * 用 `Object.fromEntries` 归一化，`__proto__` 之类的键会落成普通自有属性而不是原型写入。
+ * @param {{parse: (value: unknown) => unknown}} field 值校验器。
+ * @param {string} label 路径标签。
+ * @returns {{parse: (value: unknown) => Record<string, unknown>}} 校验器。
+ */
+export function recordField(field, label) {
+  return {
+    parse(value) {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        throw new SchemaError(label, 'must be an object')
+      }
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+        try {
+          return [key, field.parse(item)]
+        } catch (error) {
+          throw rethrowPath(`${label}.${key}`, error)
+        }
+      }))
+    },
+  }
+}
+
+/**
  * 把内层 SchemaError 的原因拼到外层路径上，保持原始失败字段可见。
  * @param {string} path 外层路径。
  * @param {unknown} error 内层错误。
@@ -199,6 +223,8 @@ export const stepEntrySchema = objectField({
   tokens: numberField({ nullable: true, min: 0, label: 'tokens' }),
   decodeMs: numberField({ nullable: true, min: 0, label: 'decodeMs' }),
   ttftMs: numberField({ nullable: true, min: 0, label: 'ttftMs' }),
+  modelMs: numberField({ nullable: true, min: 0, label: 'modelMs' }),
+  toolMs: numberField({ nullable: true, min: 0, label: 'toolMs' }),
   miss: enumField(['no-usage', 'no-timing'], 'miss', { nullable: true }),
   interrupted: booleanField('interrupted'),
   pending: booleanField('pending'),
@@ -211,6 +237,8 @@ export const turnEntrySchema = objectField({
   tokens: numberField({ min: 0, label: 'tokens' }),
   decodeMs: numberField({ min: 0, label: 'decodeMs' }),
   ttftMs: numberField({ min: 0, label: 'ttftMs' }),
+  modelMs: numberField({ nullable: true, min: 0, label: 'modelMs' }),
+  toolMs: numberField({ nullable: true, min: 0, label: 'toolMs' }),
   ttftSteps: numberField({ int: true, min: 0, label: 'ttftSteps' }),
   measured: numberField({ int: true, min: 0, label: 'measured' }),
   missed: numberField({ int: true, min: 0, label: 'missed' }),
@@ -236,6 +264,9 @@ const openStepSchema = objectField({
   hasUsage: booleanField('hasUsage'),
   measured: booleanField('measured'),
   interrupted: booleanField('interrupted'),
+  modelMs: numberField({ nullable: true, min: 0, label: 'modelMs' }),
+  toolMs: numberField({ nullable: true, min: 0, label: 'toolMs' }),
+  pendingCalls: recordField(numberField({ min: 0, label: 'time' }), 'pendingCalls'),
 }, 'open')
 
 /** 一轮聚合。 */
@@ -243,6 +274,8 @@ export const turnStatsSchema = objectField({
   tokens: numberField({ min: 0, label: 'tokens' }),
   decodeMs: numberField({ min: 0, label: 'decodeMs' }),
   ttftMs: numberField({ min: 0, label: 'ttftMs' }),
+  modelMs: numberField({ nullable: true, min: 0, label: 'modelMs' }),
+  toolMs: numberField({ nullable: true, min: 0, label: 'toolMs' }),
   ttftSteps: numberField({ int: true, min: 0, label: 'ttftSteps' }),
   measured: numberField({ int: true, min: 0, label: 'measured' }),
   missed: numberField({ int: true, min: 0, label: 'missed' }),
@@ -277,6 +310,8 @@ export const stateSchema = objectField({
   turnTtftSteps: numberField({ int: true, min: 0, label: 'turnTtftSteps' }),
   turnMeasured: numberField({ int: true, min: 0, label: 'turnMeasured' }),
   turnMissed: numberField({ int: true, min: 0, label: 'turnMissed' }),
+  turnModelMs: numberField({ nullable: true, min: 0, label: 'turnModelMs' }),
+  turnToolMs: numberField({ nullable: true, min: 0, label: 'turnToolMs' }),
   // 步骤与轮合计分开存：两条流水各有各的上限与淘汰规则，互不挤占。
   steps: arrayField(stepEntrySchema, 'steps'),
   turns: arrayField(turnEntrySchema, 'turns'),
