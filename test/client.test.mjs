@@ -379,10 +379,16 @@ test('面板历史（本步口径）：每轮 + 每步组合表，每行带 toke
   assert.match(text, /工具用时/)
   assert.match(text, /TTFT/)
   assert.match(text, /速度/)
+  // 唯一表头：轮行和步骤行共用这六列
+  const head = nodes.find(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-lineHead'))
+  assert.deepEqual(flatten(head).filter(node => node.type === 'text').map(node => node.text),
+    ['步', '输出 token', '模型用时', '工具用时', 'TTFT', '速度'])
   // 第 3 轮第 1 步：1.3K token / 模型 2秒 / 工具 0.2秒 / TTFT 0.5秒 / 833 tok/s
   const rows = nodes.filter(node => typeof node.props?.className === 'string'
     && node.props.className.includes('ds-ts-line')
-    && !node.props.className.includes('ds-ts-lineHead'))
+    && !node.props.className.includes('ds-ts-lineHead')
+    && !node.props.className.includes('ds-ts-turnLine'))
   assert.equal(rows.length, 3)
   const firstRowText = flatten(rows[0]).filter(node => node.type === 'text').map(node => node.text)
   assert.deepEqual(firstRowText, ['#1', '1.3K', '2秒', '0.2秒', '0.5秒', '833 tok/s'])
@@ -392,26 +398,37 @@ test('面板历史（本步口径）：每轮 + 每步组合表，每行带 toke
   // 第 4 轮第 1 步
   const thirdRowText = flatten(rows[2]).filter(node => node.type === 'text').map(node => node.text)
   assert.deepEqual(thirdRowText, ['#1', '600', '2秒', '—', '0.5秒', '400 tok/s'])
+  // 轮合计行与步骤行同列对齐，首列合并轮次与步数
+  const turnRows = nodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-turnLine'))
+  assert.equal(turnRows.length, 1)
+  const turnCells = flatten(turnRows[0]).filter(node => node.type === 'td')
+  assert.equal(turnCells.length, 6)
+  assert.deepEqual(turnCells.map(cell => textOf(cell)),
+    ['3 轮(2步)', '1.3K', '2秒', '0.2秒', '0.5秒', '833 tok/s'])
 })
 
-test('面板历史（本步口径）：轮与轮之间有一行上轮合计（平均值 + 反馈步数）', () => {
+test('面板历史（本步口径）：轮合计行与步骤行共用表头，无反馈步数改为悬停提示', () => {
   const { module, React } = loadClient()
   const view = sampleView()
   const t = createTranslate(module.DICTIONARIES)
 
   React.__reset()
-  const text = textOf(module.TokenSpeedPanel({
+  const tree = module.TokenSpeedPanel({
     view, mode: 'step', onMode: () => {}, t, now: 12_000, panelRef: { current: null },
-  }))
+  })
+  const nodes = flatten(tree)
+  const text = textOf(tree)
+  // 与上方表头共用列，不再拼成一整行"标题 + 描述"
+  assert.match(text, /步 输出 token 模型用时 工具用时 TTFT 速度/)
+  const turnRows = nodes.filter(node => typeof node.props?.className === 'string'
+    && node.props.className.includes('ds-ts-turnLine'))
+  assert.equal(turnRows.length, 1)
+  const turnRowText = textOf(turnRows[0])
+  assert.doesNotMatch(turnRowText, /第 3 轮/)
+  assert.doesNotMatch(turnRowText, /·/)
   // 第 3 轮：1250 token / 1500ms = 833 tok/s，2 步里 1 步有反馈
-  assert.match(text, /第 3 轮/)
-  assert.match(text, /2 步/)
-  assert.match(text, /833 tok\/s/)
-  assert.match(text, /1\.3K tok/)
-  assert.match(text, /模型用时 2秒/)
-  assert.match(text, /工具用时 0\.2秒/)
-  assert.match(text, /TTFT 0\.5秒/)
-  assert.match(text, /1 步无反馈/)
+  assert.equal(turnRows[0].props.title, '1 步无反馈')
 
   // 换轮后上一轮的步骤记录没有被销毁：两轮各 1 步 + 1 行合计 = 4 条历史
   assert.equal(view.recent.length, 4)

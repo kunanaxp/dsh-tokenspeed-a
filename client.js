@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
 .ds-ts-dot{flex:none;width:5px;height:5px;border-radius:50%;background:var(--dsw-alias-state-business-primary,#2f6fed);animation:ds-ts-pulse 1.1s ease-in-out infinite}
 @keyframes ds-ts-pulse{0%,100%{opacity:.25}50%{opacity:1}}
 @media (prefers-reduced-motion:reduce){.ds-ts-dot{animation:none;opacity:.9}}
-.ds-ts-panel{position:fixed;z-index:1100;box-sizing:border-box;width:max-content;min-width:min(304px,calc(100vw - 24px));max-width:min(440px,calc(100vw - 24px));padding:16px;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;max-height:calc(100dvh - 24px);overflow-x:hidden;overflow-y:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+.ds-ts-panel{position:fixed;z-index:1100;box-sizing:border-box;width:max-content;min-width:min(304px,calc(100vw - 24px));max-width:min(520px,calc(100vw - 24px));padding:16px;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:default;max-height:calc(100dvh - 24px);overflow-x:hidden;overflow-y:auto;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
 .ds-ts-head{display:flex;justify-content:space-between;gap:16px;margin-bottom:8px;color:var(--dsw-alias-label-primary);font-weight:500}
 .ds-ts-headLabel{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .ds-ts-headLabel svg{width:${ICON_SIZE}px;height:${ICON_SIZE}px;flex:none}
@@ -65,18 +65,18 @@ window.__ModuleLoader__.load({
 .ds-ts-hint{margin:8px 0 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .ds-ts-history{margin:0 0 12px}
 .ds-ts-historyTitle{margin:0 0 6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.ds-ts-line{display:grid;grid-template-columns:34px 1fr 1fr 1fr 1fr 1fr;gap:6px;align-items:baseline;line-height:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.ds-ts-lineHead{margin-bottom:2px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
-.ds-ts-lineHead span:not(:first-child){text-align:right}
+.ds-ts-scroll{max-width:100%;overflow-x:auto;overflow-y:hidden}
+.ds-ts-table{width:100%;border-collapse:collapse;table-layout:auto;font-variant-numeric:tabular-nums}
+.ds-ts-table th,.ds-ts-table td{margin:0;padding:0;border:0;background:none;font:inherit;font-weight:inherit;font-variant-numeric:tabular-nums;line-height:17px;text-align:right;white-space:nowrap;vertical-align:baseline;color:inherit}
+.ds-ts-table th{padding-bottom:2px;font-size:11px;line-height:16px;font-weight:400;color:var(--dsw-alias-label-tertiary)}
+.ds-ts-table th:first-child,.ds-ts-table td:first-child{text-align:left}
+.ds-ts-table th+th,.ds-ts-table td+td{padding-left:8px}
 .ds-ts-idx{font-size:11px;color:var(--dsw-alias-label-tertiary)}
-.ds-ts-num{text-align:right;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis}
+.ds-ts-num{color:var(--dsw-alias-label-secondary)}
 .ds-ts-line[data-miss="1"] .ds-ts-num{color:var(--dsw-alias-label-tertiary)}
 .ds-ts-line[data-current="1"] .ds-ts-idx{color:var(--dsw-alias-label-primary);font-weight:600}
-.ds-ts-turn{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline;margin:6px 0 4px;padding-top:5px;border-top:0.5px solid var(--dsw-alias-border-l2);font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.ds-ts-turnLabel{color:var(--dsw-alias-label-secondary);font-weight:600;white-space:nowrap}
-.ds-ts-turnFacts{min-width:0;overflow-wrap:anywhere}
-.ds-ts-turnRow{display:grid;grid-template-columns:52px 46px 1fr 1fr 1fr 1fr 62px;gap:5px;align-items:baseline;line-height:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.ds-ts-turnRow.ds-ts-lineHead{margin-bottom:2px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.ds-ts-turnLine td{padding-top:5px;border-top:0.5px solid var(--dsw-alias-border-l2)}
+.ds-ts-turnCell{font-size:11px;font-weight:600;line-height:17px;color:var(--dsw-alias-label-secondary)}
 .ds-ts-turnIdx{font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .ds-ts-turnRow[data-current="1"] .ds-ts-turnIdx{color:var(--dsw-alias-label-primary);font-weight:600}
 .ds-ts-note{margin:12px 0 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
@@ -122,8 +122,7 @@ window.__ModuleLoader__.load({
         'history.headTool': '工具用时',
         'history.headTtft': 'TTFT',
         'history.headSpeed': '速度',
-        'history.model': '模型用时 {value}',
-        'history.tool': '工具用时 {value}',
+        'history.turnCell': '{turn} 轮({steps}步)',
         'history.turn': '第 {turn} 轮',
         'history.steps': '{count} 步',
         'history.missed': '{count} 步无反馈',
@@ -182,8 +181,7 @@ window.__ModuleLoader__.load({
         'history.headTool': 'Tools',
         'history.headTtft': 'TTFT',
         'history.headSpeed': 'Speed',
-        'history.model': 'Model {value}',
-        'history.tool': 'Tools {value}',
+        'history.turnCell': 'Turn {turn} ({steps} steps)',
         'history.turn': 'Turn {turn}',
         'history.steps': '{count} steps',
         'history.missed': '{count} without feedback',
@@ -512,47 +510,44 @@ window.__ModuleLoader__.load({
       }
       rows.push(h(DetailRow, { key: 'avg', label: t('row.speed'), value: headline, muted: speed === null }))
 
-      // 「本步」口径的历史（每轮 + 每步的组合显示）：每行五个事实（输出 token / 模型用时 /
-      // 工具用时 / TTFT / 速度），轮与轮之间插一行上轮合计。表格只发布事实与格式，
-      // 不做估算：拿不到的格子就是"—"。
+      // 「本步」口径的历史（每轮 + 每步的组合显示）：一张表、同一个表头，轮合计和步骤
+      // 各自占一行、列对齐——轮行首列合并成"N 轮(步数)"，其余按列给出模型用时/
+      // 工具用时/TTFT/速度。表格只发布事实与格式，不做估算：拿不到的格子就是"—"。
       const recent = Array.isArray(view.recent) ? view.recent : []
       const stepHistoryRows = recent.flatMap(entry => {
         if (entry?.kind === 'turn') {
           const entrySpeed = speedOf(entry.tokens, entry.decodeMs)
-          const facts = [t('history.steps', { count: entry.steps })]
-          if (entrySpeed !== null) facts.push(t('pill.tps', { tps: formatRate(entrySpeed) }))
-          facts.push(`${formatCompactTokens(entry.tokens, t)} ${t('unit.tokens')}`)
-          if (typeof entry.modelMs === 'number') {
-            facts.push(t('history.model', { value: formatDuration(entry.modelMs, t) }))
-          }
-          if (typeof entry.toolMs === 'number') {
-            facts.push(t('history.tool', { value: formatDuration(entry.toolMs, t) }))
-          }
-          if (entry.ttftSteps > 0) {
-            facts.push(`${t('history.headTtft')} ${formatDuration(entry.ttftMs / entry.ttftSteps, t)}`)
-          }
-          if (entry.missed > 0) facts.push(t('history.missed', { count: entry.missed }))
-          return [h('div', { key: `t${entry.turn}`, className: 'ds-ts-turn' },
-            h('span', { className: 'ds-ts-turnLabel' }, t('history.turn', { turn: entry.turn })),
-            h('span', { className: 'ds-ts-turnFacts' }, facts.join(' · ')))]
+          const ttft = entry.ttftSteps > 0 ? formatDuration(entry.ttftMs / entry.ttftSteps, t) : t('value.none')
+          return [h('tr', {
+            key: `t${entry.turn}`,
+            className: 'ds-ts-line ds-ts-turnLine',
+            title: entry.missed > 0 ? t('history.missed', { count: entry.missed }) : undefined,
+          },
+          h('td', { className: 'ds-ts-turnCell' }, t('history.turnCell', { turn: entry.turn, steps: entry.steps })),
+          h('td', { className: 'ds-ts-num' }, formatCompactTokens(entry.tokens, t)),
+          h('td', { className: 'ds-ts-num' }, durationReading(entry.modelMs, t)),
+          h('td', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
+          h('td', { className: 'ds-ts-num' }, ttft),
+          h('td', { className: 'ds-ts-num' },
+            entrySpeed === null ? t('value.none') : t('pill.tps', { tps: formatRate(entrySpeed) })))]
         }
         const missReason = entry.miss === 'no-timing' ? t('miss.no-timing') : t('miss.no-usage')
         const isCurrent = view.turn === entry.turn && view.step === entry.step
         const entrySpeed = speedOf(entry.tokens, entry.decodeMs)
-        return [h('div', {
+        return [h('tr', {
           key: `s${entry.turn}-${entry.step}`,
           className: 'ds-ts-line',
           'data-miss': entry.miss === null || entry.miss === undefined ? '0' : '1',
           'data-current': isCurrent ? '1' : '0',
           title: entry.miss === null || entry.miss === undefined ? undefined : missReason,
         },
-        h('span', { className: 'ds-ts-idx' }, `#${entry.step}`),
-        h('span', { className: 'ds-ts-num' },
+        h('td', { className: 'ds-ts-idx' }, `#${entry.step}`),
+        h('td', { className: 'ds-ts-num' },
           entry.tokens === null || entry.tokens === undefined ? t('value.none') : formatCompactTokens(entry.tokens, t)),
-        h('span', { className: 'ds-ts-num' }, durationReading(entry.modelMs, t)),
-        h('span', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
-        h('span', { className: 'ds-ts-num' }, durationReading(entry.ttftMs, t)),
-        h('span', { className: 'ds-ts-num' },
+        h('td', { className: 'ds-ts-num' }, durationReading(entry.modelMs, t)),
+        h('td', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
+        h('td', { className: 'ds-ts-num' }, durationReading(entry.ttftMs, t)),
+        h('td', { className: 'ds-ts-num' },
           entrySpeed === null ? t('value.none') : t('pill.tps', { tps: formatRate(entrySpeed) })))]
       })
 
@@ -563,19 +558,19 @@ window.__ModuleLoader__.load({
         const entrySpeed = speedOf(entry.tokens, entry.decodeMs)
         const ttft = entry.ttftSteps > 0 ? formatDuration(entry.ttftMs / entry.ttftSteps, t) : t('value.none')
         const isCurrent = entry.turn === view.turn && (entry.endedAt === null || entry.endedAt === undefined)
-        return h('div', {
+        return h('tr', {
           key: `turn-${entry.turn}`,
           className: 'ds-ts-turnRow',
           'data-current': isCurrent ? '1' : '0',
           title: entry.missed > 0 ? t('history.missed', { count: entry.missed }) : undefined,
         },
-        h('span', { className: 'ds-ts-turnIdx' }, t('value.turn', { turn: entry.turn })),
-        h('span', { className: 'ds-ts-num' }, t('history.steps', { count: entry.steps })),
-        h('span', { className: 'ds-ts-num' }, formatCompactTokens(entry.tokens, t)),
-        h('span', { className: 'ds-ts-num' }, durationReading(entry.modelMs, t)),
-        h('span', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
-        h('span', { className: 'ds-ts-num' }, ttft),
-        h('span', { className: 'ds-ts-num' },
+        h('td', { className: 'ds-ts-turnIdx' }, t('value.turn', { turn: entry.turn })),
+        h('td', { className: 'ds-ts-num' }, t('history.steps', { count: entry.steps })),
+        h('td', { className: 'ds-ts-num' }, formatCompactTokens(entry.tokens, t)),
+        h('td', { className: 'ds-ts-num' }, durationReading(entry.modelMs, t)),
+        h('td', { className: 'ds-ts-num' }, durationReading(entry.toolMs, t)),
+        h('td', { className: 'ds-ts-num' }, ttft),
+        h('td', { className: 'ds-ts-num' },
           entrySpeed === null ? t('value.none') : t('pill.tps', { tps: formatRate(entrySpeed) })))
       })
 
@@ -583,25 +578,31 @@ window.__ModuleLoader__.load({
       const historySection = mode === 'step'
         ? (stepHistoryRows.length === 0 ? null : h('div', { className: 'ds-ts-history' },
           h('p', { className: 'ds-ts-historyTitle' }, t('history.title')),
-          h('div', { className: 'ds-ts-line ds-ts-lineHead', 'aria-hidden': true },
-            h('span', null, t('history.headStep')),
-            h('span', null, t('history.headTokens')),
-            h('span', null, t('history.headModel')),
-            h('span', null, t('history.headTool')),
-            h('span', null, t('history.headTtft')),
-            h('span', null, t('history.headSpeed'))),
-          stepHistoryRows))
+          h('div', { className: 'ds-ts-scroll' },
+            h('table', { className: 'ds-ts-table' },
+              h('thead', null,
+                h('tr', { className: 'ds-ts-line ds-ts-lineHead' },
+                  h('th', { scope: 'col' }, t('history.headStep')),
+                  h('th', { scope: 'col' }, t('history.headTokens')),
+                  h('th', { scope: 'col' }, t('history.headModel')),
+                  h('th', { scope: 'col' }, t('history.headTool')),
+                  h('th', { scope: 'col' }, t('history.headTtft')),
+                  h('th', { scope: 'col' }, t('history.headSpeed')))),
+              h('tbody', null, stepHistoryRows)))))
         : (turnHistoryRows.length === 0 ? null : h('div', { className: 'ds-ts-history' },
           h('p', { className: 'ds-ts-historyTitle' }, t('turns.title')),
-          h('div', { className: 'ds-ts-turnRow ds-ts-lineHead', 'aria-hidden': true },
-            h('span', null, t('turns.headTurn')),
-            h('span', null, t('turns.headSteps')),
-            h('span', null, t('turns.headTokens')),
-            h('span', null, t('turns.headModel')),
-            h('span', null, t('turns.headTool')),
-            h('span', null, t('turns.headTtft')),
-            h('span', null, t('turns.headSpeed'))),
-          turnHistoryRows))
+          h('div', { className: 'ds-ts-scroll' },
+            h('table', { className: 'ds-ts-table' },
+              h('thead', null,
+                h('tr', { className: 'ds-ts-turnRow ds-ts-lineHead' },
+                  h('th', { scope: 'col' }, t('turns.headTurn')),
+                  h('th', { scope: 'col' }, t('turns.headSteps')),
+                  h('th', { scope: 'col' }, t('turns.headTokens')),
+                  h('th', { scope: 'col' }, t('turns.headModel')),
+                  h('th', { scope: 'col' }, t('turns.headTool')),
+                  h('th', { scope: 'col' }, t('turns.headTtft')),
+                  h('th', { scope: 'col' }, t('turns.headSpeed')))),
+              h('tbody', null, turnHistoryRows)))))
 
       // 生成中且当前数字还属于上一步时，明确告诉用户"哪一步在跑、跑了多久"。
       // 这里的"已进行"是本步的模型墙钟时间，不是 token 估算。
