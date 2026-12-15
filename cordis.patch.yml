@@ -3,7 +3,9 @@
 - insert:
     - id: tokenspeed-a
       name: dsh-tokenspeed-a
-      # 两个旋钮都可以省略，默认值见 README：
+      # 旋钮都可以省略，默认值见 README：
       # config:
-      #   maxEntries: 120    # 历史流水最多保留多少条（步骤 + 轮合计）
-      #   recentLimit: 12    # 面板"步骤历史"最多列出几条
+      #   maxSteps: 1000     # 步骤历史最多保留多少步（独立上限）
+      #   maxTurns: 200      # 轮合计最多保留多少轮（独立上限）
+      #   recentLimit: 30    # 面板"步骤历史"最多列出几条
+      #   turnHistoryLimit: 20  # 面板"每轮"最多列出几轮

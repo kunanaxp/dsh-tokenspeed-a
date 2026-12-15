@@ -18,12 +18,14 @@ export const PROJECTION_KEY = 'tokenSpeed'
  * v2：换轮不再清空历史，改为流水式 `entries`（步骤记录 + 轮合计行）。
  * v3：历史保留上限 120 → 200，窗口发布逻辑变化；强制整段重放以补齐旧检查点里
  *     已被裁剪掉的历史（一次性成本，日志量级下就是几毫秒）。
+ * v4：步骤与轮合计拆成两条独立流水（`steps` / `turns`），各自有上限；旧检查点的
+ *     `entries` 流水作废并整段重放，重放后能保留的步骤与轮数都比旧版多。
  */
-export const STATE_VERSION = 3
+export const STATE_VERSION = 4
 
 /**
  * 造一个投影定义。
- * @param {{maxEntries?: unknown, recentLimit?: unknown}} [config] 插件行配置。
+ * @param {{maxSteps?: unknown, maxTurns?: unknown, maxEntries?: unknown, maxTurnSteps?: unknown, recentLimit?: unknown, turnHistoryLimit?: unknown}} [config] 插件行配置。
  * @returns {object} 供 `ctx.sessionProjections.register()` 使用的定义。
  */
 export function createTokenSpeedProjection(config = {}) {

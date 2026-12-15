@@ -21,7 +21,7 @@
  * @module dsh-tokenspeed-a
  */
 
-import { createTokenSpeedProjection } from './src/projection.js'
+import { createTokenSpeedProjection, STATE_VERSION } from './src/projection.js'
 
 /** Cordis 插件名（同一 profile 内唯一即可，与包名解耦）。 */
 export const name = 'tokenspeed-a'
@@ -36,14 +36,14 @@ export const inject = ['sessionProjections']
  *
  * 注册是挂在本插件 fiber 上的 effect：卸载插件即移除该键。
  * @param {object} ctx 宿主插件上下文。
- * @param {{maxEntries?: unknown, recentLimit?: unknown}} [config] 行配置（见 README）。
+ * @param {{maxSteps?: unknown, maxTurns?: unknown, maxEntries?: unknown, maxTurnSteps?: unknown, recentLimit?: unknown, turnHistoryLimit?: unknown}} [config] 行配置（见 README）。
  * @returns {Promise<void>} 注册完成时 resolve。
  */
 export async function apply(ctx, config = {}) {
   const definition = createTokenSpeedProjection(config)
   await ctx.sessionProjections.register(definition)
   try {
-    ctx?.logger?.info?.(`[tokenspeed-a] projection '${definition.key}' registered (v2)`)
+    ctx?.logger?.info?.(`[tokenspeed-a] projection '${definition.key}' registered (state v${STATE_VERSION})`)
   } catch {
     // 日志不是能力：logger 缺失或抛错都不该影响注册结果。
   }

@@ -188,8 +188,8 @@ test('一步内多条消息（重试后仍落盘）：token 累加，"有反馈"
   assert.equal(state.turnMeasured, 1)
   assert.equal(state.turnTokens, 100)
   assert.equal(state.turnDecodeMs, 1_000)
-  assert.equal(state.entries.length, 1)
-  assert.equal(state.entries[0].tokens, 100)
+  assert.equal(state.steps.length, 1)
+  assert.equal(state.steps[0].tokens, 100)
 })
 
 test('打包增量段（text-chunks）用 time0 + dt 前缀和还原首 token 时间', () => {
@@ -223,8 +223,8 @@ test('无关事件返回同一引用（注册表据此跳过下游工作）', ()
   }
 })
 
-test('历史流水有上限，超出丢最旧的；聚合不受影响', () => {
-  const narrow = resolveOptions({ maxEntries: 3, recentLimit: 2 })
+test('步骤流水有上限，超出丢最旧的；聚合不受影响', () => {
+  const narrow = resolveOptions({ maxSteps: 3, recentLimit: 2 })
   const events = [{ type: 'turn/start', time: 0, data: { turn: 1 } }]
   for (let step = 1; step <= 5; step += 1) {
     events.push({ type: 'step/start', time: step * 10_000, data: { turn: 1, step } })
@@ -235,8 +235,8 @@ test('历史流水有上限，超出丢最旧的；聚合不受影响', () => {
     events.push({ type: 'step/end', time: step * 10_000 + 1_100, data: { turn: 1, step } })
   }
   const state = applyAll(events, narrow)
-  assert.equal(state.entries.length, 3)
-  assert.deepEqual(state.entries.map(step => step.step), [3, 4, 5])
+  assert.equal(state.steps.length, 3)
+  assert.deepEqual(state.steps.map(step => step.step), [3, 4, 5])
   assert.equal(state.turnMeasured, 5)
   assert.equal(state.turnTokens, 15)
   const view = buildView(state, narrow)
@@ -271,8 +271,8 @@ test('缺少 step/end 时，下一条 step/start 会把上一步收进历史', (
     message(1, 1, 2_000, { stream: [delta(1_500, 'a')], usage: { outputTokens: 30 } }),
     { type: 'step/start', time: 2_200, data: { turn: 1, step: 2 } },
   ])
-  assert.deepEqual(state.entries.map(step => step.step), [1])
-  assert.equal(state.entries[0].pending, false)
+  assert.deepEqual(state.steps.map(step => step.step), [1])
+  assert.equal(state.steps[0].pending, false)
   assert.equal(state.turnMeasured, 1)
   assert.equal(buildView(state, options).stepStats.step, 1)
   assert.equal(buildView(state, options).phase, 'generating')
@@ -296,10 +296,12 @@ test('换轮：上一轮的步骤留在历史里，两轮之间补一行上轮�
   // 新一轮的累计从零开始，旧轮只以合计行的形式留在历史里
   assert.equal(state.turn, 2)
   assert.equal(state.turnTokens, 60)
-  assert.equal(state.entries.length, 4)
-  assert.deepEqual(state.entries.map(entry => entry.kind), ['step', 'step', 'turn', 'step'])
+  // 步骤流水 3 条（第 1 轮两步 + 第 2 轮一步），轮合计流水 1 条
+  assert.equal(state.steps.length, 3)
+  assert.deepEqual(state.steps.map(step => `${step.turn}:${step.step}`), ['1:1', '1:2', '2:1'])
+  assert.equal(state.turns.length, 1)
 
-  const summary = state.entries[2]
+  const summary = state.turns[0]
   assert.equal(summary.turn, 1)
   assert.equal(summary.tokens, 120)
   assert.equal(summary.decodeMs, 500)
@@ -314,6 +316,8 @@ test('换轮：上一轮的步骤留在历史里，两轮之间补一行上轮�
   const view = buildView(state, options)
   assert.equal(view.turn, 2)
   assert.deepEqual(turnEntries(view).map(entry => entry.turn), [1])
+  // 「本步」组合表里，合计行仍然插在两轮之间
+  assert.deepEqual(view.recent.map(entry => entry.kind), ['step', 'step', 'turn', 'step'])
   // 「本轮口径」的每轮列表：已结束的合计行 + 当前轮的实时快照
   assert.deepEqual(view.turnHistory.map(entry => entry.turn), [1, 2])
   assert.equal(view.turnHistory[0].tokens, 120)
@@ -337,7 +341,7 @@ test('turnHistory 只给轮，不含步骤；有上限并从最旧裁掉', () =>
   }
   const state = applyAll(events)
   const view = buildView(state, resolveOptions({ turnHistoryLimit: 2 }))
-  // 三个轮都已结束（最后一个轮 end 后没有开下一轮）：state.turn=3 的「当前轮快照」与 entries 里的
+  // 三个轮都已结束（最后一个轮 end 后没有开下一轮）：state.turn=3 的「当前轮快照」与 turns 里的
   // turn 3 合计重复？——不会：合计行只在下一轮 turn/start 时写入。这里 3 的累计桶就是它本身。
   assert.deepEqual(view.turnHistory.map(entry => entry.turn), [2, 3])
   assert.equal(view.turnHistory.every(entry => !Object.hasOwn(entry, 'step')), true)
@@ -350,7 +354,8 @@ test('空轮不写合计行（避免历史里出现"0 步"的噪音）', () => {
     { type: 'turn/end', time: 1_100, data: { turn: 1 } },
     { type: 'turn/start', time: 2_000, data: { turn: 2 } },
   ])
-  assert.deepEqual(state.entries, [])
+  assert.deepEqual(state.steps, [])
+  assert.deepEqual(state.turns, [])
   assert.equal(state.turn, 2)
 })
 
@@ -366,8 +371,9 @@ test('缺 turn/start 时由 step/start 接管轮次，同样补上一轮合计�
   assert.equal(state.turn, 2)
   assert.equal(state.turnTokens, 0)
   assert.equal(state.turnStartedAt, 5_000)
-  assert.deepEqual(state.entries.map(entry => entry.kind), ['step', 'turn'])
-  assert.equal(state.entries[1].turn, 1)
+  assert.equal(state.steps.length, 1)
+  assert.equal(state.turns.length, 1)
+  assert.equal(state.turns[0].turn, 1)
 })
 
 test('界外步骤（step/end 对不上）只收边界，不污染累计与历史', () => {
@@ -378,7 +384,8 @@ test('界外步骤（step/end 对不上）只收边界，不污染累计与历�
   ])
   assert.equal(state.open, null)
   assert.equal(state.turnMissed, 0)
-  assert.deepEqual(state.entries, [])
+  assert.deepEqual(state.steps, [])
+  assert.deepEqual(state.turns, [])
 })
 
 test('从内嵌流兜底取 usage；事件直属 usage 优先', () => {
@@ -391,7 +398,7 @@ test('从内嵌流兜底取 usage；事件直属 usage 优先', () => {
 })
 
 test('长轮次也会把上一轮合计留在发布窗口里', () => {
-  const narrow = resolveOptions({ maxEntries: 200, recentLimit: 5 })
+  const narrow = resolveOptions({ maxSteps: 200, maxTurns: 200, recentLimit: 5 })
   const events = [
     { type: 'turn/start', time: 0, data: { turn: 1 } },
     { type: 'step/start', time: 100, data: { turn: 1, step: 1 } },
@@ -431,13 +438,81 @@ test('换轮后上一轮已结算的步骤全部保留在状态里（只在窗�
   const state = applyAll(events)
   const narrow = resolveOptions({ recentLimit: 4 })
   // 状态里 8 步 + 1 行合计都在；发布窗口只截取 4 条
-  assert.equal(state.entries.length, 9)
-  assert.equal(state.entries.filter(entry => entry.kind === 'step').length, 8)
+  assert.equal(state.steps.length, 8)
+  assert.equal(state.turns.length, 1)
   const view = buildView(state, narrow)
   assert.equal(view.recent.length, 4)
   // 新一轮还没有步骤时，合计行就是窗口的最后一条（也就是"当前轮的起点"）
   assert.equal(view.recent[view.recent.length - 1].kind, 'turn')
   assert.equal(view.recent[view.recent.length - 1].turn, 1)
+})
+
+test('步骤与轮合计分开存储：长轮次不会把轮合计挤出历史', () => {
+  // 每轮 20 步、共 6 轮。旧实现里步骤与合计共用 200 条上限，60 步就能把早先的轮
+  // 合计挤光；现在两条流水各自裁剪，步骤只丢最旧的步骤，轮合计自己能留 200 轮。
+  const narrow = resolveOptions({ maxSteps: 12, maxTurns: 4, recentLimit: 30, turnHistoryLimit: 20 })
+  const events = []
+  for (let turn = 1; turn <= 6; turn += 1) {
+    const base = turn * 100_000
+    events.push({ type: 'turn/start', time: base, data: { turn } })
+    for (let step = 1; step <= 20; step += 1) {
+      const at = base + step * 1_000
+      events.push({ type: 'step/start', time: at, data: { turn, step } })
+      events.push(message(turn, step, at + 500, { stream: [delta(at + 100, 'a')], usage: { outputTokens: 10 } }))
+      events.push({ type: 'step/end', time: at + 600, data: { turn, step } })
+    }
+    events.push({ type: 'turn/end', time: base + 21_000, data: { turn } })
+  }
+
+  const state = applyAll(events, narrow)
+  // 步骤流水只留最后 12 步
+  assert.equal(state.steps.length, 12)
+  assert.deepEqual(state.steps.map(step => `${step.turn}:${step.step}`), [
+    '6:9', '6:10', '6:11', '6:12', '6:13', '6:14',
+    '6:15', '6:16', '6:17', '6:18', '6:19', '6:20',
+  ])
+  // 轮合计流水独立保留最后 4 条已结束轮（第 6 轮还没结束，它的实时快照只在视图里）
+  assert.deepEqual(state.turns.map(entry => entry.turn), [2, 3, 4, 5])
+  const view = buildView(state, narrow)
+  // 发布上限同样被保留条数夹住（turnHistoryLimit 配了 20，但只有 4 条已结束轮可发）
+  assert.deepEqual(view.turnHistory.map(entry => entry.turn), [3, 4, 5, 6])
+  // 「本步」组合表同样受 recentLimit 约束（这里被 maxSteps 夹到 12）：
+  // 窗口只列 11 步 + 补进来的最近一条轮合计
+  assert.deepEqual(
+    view.recent.filter(entry => entry.kind === 'turn').map(entry => entry.turn),
+    [5],
+  )
+  assert.equal(view.recent.length, 12)
+  assert.equal(view.recent.filter(entry => entry.kind === 'step').length, 11)
+  assert.equal(viewSchema.parse(view) !== null, true)
+  assert.equal(stateSchema.parse(state) !== null, true)
+})
+
+test('配置：步与轮各自有上限；旧 maxEntries / maxTurnSteps 仍可作别名', () => {
+  const defaults = resolveOptions()
+  assert.equal(defaults.maxSteps, 1000)
+  assert.equal(defaults.maxTurns, 200)
+  assert.equal(defaults.recentLimit, 30)
+  assert.equal(defaults.turnHistoryLimit, 20)
+
+  const split = resolveOptions({ maxSteps: 5, maxTurns: 2, recentLimit: 30, turnHistoryLimit: 20 })
+  assert.equal(split.maxSteps, 5)
+  assert.equal(split.maxTurns, 2)
+  // 发布条数不会超过各自流水的保留上限
+  assert.equal(split.recentLimit, 5)
+  assert.equal(split.turnHistoryLimit, 2)
+
+  // 旧配置只写了一个共享总数：两条流水各自按它收紧
+  assert.deepEqual(resolveOptions({ maxEntries: 7 }), {
+    maxSteps: 7, maxTurns: 7, recentLimit: 7, turnHistoryLimit: 7,
+  })
+  assert.deepEqual(resolveOptions({ maxTurnSteps: 4 }), {
+    maxSteps: 4, maxTurns: 4, recentLimit: 4, turnHistoryLimit: 4,
+  })
+
+  // 超出夹取上限时按上限处理
+  assert.equal(resolveOptions({ maxSteps: 999_999 }).maxSteps, 5_000)
+  assert.equal(resolveOptions({ maxTurns: 999_999 }).maxTurns, 1_000)
 })
 
 test('校验拦住坏数据，并接受两种历史记录', () => {
@@ -462,4 +537,8 @@ test('校验拦住坏数据，并接受两种历史记录', () => {
   // 未知键被丢弃而不是报错（前后版本并存时的兼容路径）。
   const withExtra = viewSchema.parse({ ...view, futureKey: 1 })
   assert.equal(Object.hasOwn(withExtra, 'futureKey'), false)
+
+  // 状态里 steps / turns 也按各自形状校验
+  assert.throws(() => stateSchema.parse({ ...initialState(), steps: [{ kind: 'turn' }] }))
+  assert.throws(() => stateSchema.parse({ ...initialState(), turns: [{ kind: 'step' }] }))
 })

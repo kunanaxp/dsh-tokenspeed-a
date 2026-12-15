@@ -26,7 +26,7 @@
 
 1. **数字会晚一拍。** 精确的 token 数只能等 API 在请求结束时回话：正在生成的时候，胶囊显示上一次结算的真实值（带一个呼吸点）；`assistant/message` 一落盘，这一步的数字立刻更新，不用等工具阶段结束。
 2. **没有反馈就不给数字。** 厂商没报 usage、或者流里找不到首 token 时间，这一步就是「—」，在历史上标成「未上报 token / 缺少首字时间」，不参与任何聚合。我们不做「4 字节 = 1 token」这种估算。
-3. **开销约等于没有。** 每个会话事件一次 O(1) 的纯折叠，不拦模型流、不给每个 chunk 挂钩子；平时没有定时器和轮询（只在你打开面板时有个 1 秒的刷新）。状态有上限，默认留 200 条历史。每个会话、每个 sub agent 各算各的。
+3. **开销约等于没有。** 每个会话事件一次 O(1) 的纯折叠，不拦模型流、不给每个 chunk 挂钩子；平时没有定时器和轮询（只在你打开面板时有个 1 秒的刷新）。步骤与轮合计分开存：默认各留 1000 步与 200 轮，互不挤占；每个会话、每个 sub agent 各算各的。
 
 ## 安装
 
@@ -47,10 +47,15 @@ dsh plugin add dsh-tokenspeed-a
     - id: tokenspeed-a
       name: dsh-tokenspeed-a
       config:
-        maxEntries: 200       # 历史最多留多少条（步骤 + 轮合计）
+        maxSteps: 1000        # 步骤历史最多留多少步（独立上限）
+        maxTurns: 200         # 轮合计最多留多少轮（独立上限）
         recentLimit: 30       # 「本步」历史表最多列几条
         turnHistoryLimit: 20  # 「本轮」每轮表最多列几轮
 ```
+
+旧名 `maxEntries` / `maxTurnSteps` 仍可用：它们同时收紧 `maxSteps` 与 `maxTurns`。
+每条保留的步骤只占一百来字节，调大 `maxSteps` 不会明显增加内存；只有面板需要的那部分
+（`recentLimit` / `turnHistoryLimit`）会发到浏览器。
 
 ## 一些取舍，不是 bug
 
@@ -58,9 +63,10 @@ dsh plugin add dsh-tokenspeed-a
 - TTFT 靠流里的时间戳；个别适配器给不出，就只缺这一格，速度照样算。
 - 重试时，失败尝试的空转不算解码耗时，但算进首字延迟（用户确实等了）；每步的「有反馈」只计一次。
 - 「本轮用时」按 1 秒粒度刷新。
-- 历史只留最近 200 条，不提供翻页和搜索。
+- 历史有条数上限（默认 1000 步 / 200 轮），不提供翻页和搜索；面板只显示最近
+  `recentLimit` 步 / `turnHistoryLimit` 轮，想多看就把配置调大。
 - 只测输出侧；输入和缓存命中看自带的使用量胶囊。
 
 ## 开发
 
-`node --test test/`（37 个用例）跑单测。`index.js` 是宿主侧，`client.js` 是浏览器侧，`src/fold.js` 是零依赖的纯折叠。设计上参考了 `dsh-global-tps`、`dsh-live-token-stats` 和内核的 `sessionStats`——借了槽位和投影的写法，没借它们的估算算法。
+`node --test test/`（39 个用例）跑单测。`index.js` 是宿主侧，`client.js` 是浏览器侧，`src/fold.js` 是零依赖的纯折叠。设计上参考了 `dsh-global-tps`、`dsh-live-token-stats` 和内核的 `sessionStats`——借了槽位和投影的写法，没借它们的估算算法。

@@ -24,13 +24,15 @@
  *
  * 历史怎么留
  * ----------
- * 步骤记录不再"换轮即清空"，而是流水式保留（数量有上限）：
+ * 步骤记录与轮合计分成**两条独立的流水**，各自有数量上限：
  *
- *   [ 第 1 轮各步 … ][ 第 1 轮合计 ][ 第 2 轮各步 … ][ 第 2 轮合计 ][ 第 3 轮各步 … ]
+ *   steps: [ 第 1 轮各步 … ][ 第 2 轮各步 … ]…        （默认最多 1000 步）
+ *   turns: [ 第 1 轮合计 ][ 第 2 轮合计 ]…             （默认最多 200 轮）
  *
- * 合计行在**下一轮开始时**插入上一轮的聚合（速度 / token / 耗时 / 平均首字），
- * 于是滚回去看历史时，每轮的边界与平均值都在。当前轮还在跑时没有合计行，
- * 它的实时数字由 `turnStats` 单独提供。
+ * 合计行在**下一轮开始时**写入上一轮的聚合（速度 / token / 耗时 / 平均首字）；
+ * 因为不再与步骤共用同一个条数上限，长会话里「每一步都记，但轮数看不全」的问题
+ * 不会发生：步骤再长也只是裁最旧的步骤，轮合计自己保留自己的。
+ * 当前轮还在跑时没有合计行，它的实时数字由 `turnStats` 单独提供。
  *
  * 性能
  * ----
@@ -41,8 +43,10 @@
  * @module dsh-tokenspeed-a/fold
  */
 
-/** 流水式历史最多保留多少条记录（步骤 + 轮合计，state 体积上限，超出丢最旧的）。 */
-export const DEFAULT_MAX_ENTRIES = 200
+/** 步骤流水最多保留多少条（独立的上限，超出丢最旧的；默认 1000 步）。 */
+export const DEFAULT_MAX_STEPS = 1000
+/** 轮合计流水最多保留多少条（独立的上限，超出丢最旧的；默认 200 轮）。 */
+export const DEFAULT_MAX_TURNS = 200
 /** 对外发布（wire）的最近历史条数上限。面板可滚动，所以窗口给得比一屏多。 */
 export const DEFAULT_RECENT_LIMIT = 30
 /** 对外发布的「每轮」汇总条数上限（本轮口径的面板只读这一列）。 */
@@ -64,19 +68,26 @@ export function clampInt(value, min, max, fallback) {
 
 /**
  * 把插件配置解析成折叠 / 视图选项，未知键忽略。
- * @param {{maxEntries?: unknown, maxTurnSteps?: unknown, recentLimit?: unknown, turnHistoryLimit?: unknown}} [config] 插件行配置。
- * @returns {{maxEntries: number, recentLimit: number, turnHistoryLimit: number}} 已校验的选项。
+ * @param {{maxSteps?: unknown, maxTurns?: unknown, maxEntries?: unknown, maxTurnSteps?: unknown, recentLimit?: unknown, turnHistoryLimit?: unknown}} [config] 插件行配置。
+ * @returns {{maxSteps: number, maxTurns: number, recentLimit: number, turnHistoryLimit: number}} 已校验的选项。
  */
 export function resolveOptions(config = {}) {
-  // `maxTurnSteps` 是 0.1 的旧名，保留兼容；新名按"流水条数"描述更准确。
-  const maxEntries = clampInt(config?.maxEntries ?? config?.maxTurnSteps, 1, 1_000, DEFAULT_MAX_ENTRIES)
-  // 发布条数不能超过保留条数，否则列表永远显示不满。
+  // `maxEntries` / `maxTurnSteps` 是旧版「步骤 + 轮合计共享一条流水」的总数上限；
+  // 现在两条流水分开存，旧名当作 maxSteps 的别名，maxTurns 没单独配置时也沿用它，
+  // 这样老配置的意图（收紧历史占用）仍然生效，同时不会把旧上限直接丢掉。
+  const legacyEntries = config?.maxEntries ?? config?.maxTurnSteps
+  const maxSteps = clampInt(config?.maxSteps ?? legacyEntries, 1, 5_000, DEFAULT_MAX_STEPS)
+  const maxTurns = clampInt(config?.maxTurns ?? legacyEntries, 1, 1_000, DEFAULT_MAX_TURNS)
+  // 发布条数不能超过各自流水保留的条数，否则列表永远显示不满。
   const recentLimit = Math.min(
-    maxEntries,
+    maxSteps,
     clampInt(config?.recentLimit, 1, 60, DEFAULT_RECENT_LIMIT),
   )
-  const turnHistoryLimit = clampInt(config?.turnHistoryLimit, 1, 200, DEFAULT_TURN_HISTORY_LIMIT)
-  return { maxEntries, recentLimit, turnHistoryLimit }
+  const turnHistoryLimit = Math.min(
+    maxTurns,
+    clampInt(config?.turnHistoryLimit, 1, 200, DEFAULT_TURN_HISTORY_LIMIT),
+  )
+  return { maxSteps, maxTurns, recentLimit, turnHistoryLimit }
 }
 
 /** 空日志的初始状态；所有字段都是普通 JSON 值（持久化缓存的前提）。 */
@@ -96,8 +107,10 @@ export function initialState() {
     turnTtftSteps: 0,
     turnMeasured: 0,
     turnMissed: 0,
-    /** 跨轮历史流水：步骤记录与轮合计交错，按时间升序，长度受 maxEntries 约束。 */
-    entries: [],
+    /** 跨轮步骤流水（含 `kind: 'step'`），按时间升序，长度受 maxSteps 约束。 */
+    steps: [],
+    /** 已结束轮的合计流水（含 `kind: 'turn'`），按时间升序，长度受 maxTurns 约束。 */
+    turns: [],
   }
 }
 
@@ -231,7 +244,7 @@ function openStep(turn, step, at) {
 }
 
 /**
- * 重置一轮的累计桶；历史流水（entries）保持不动。
+ * 重置一轮的累计桶；历史流水（steps / turns）保持不动。
  * @param {object} state 当前状态。
  * @param {number} turn 新一轮号。
  * @param {number} at 轮次开始墙钟。
@@ -298,16 +311,16 @@ function stepEntryOf(open, pending) {
  * 保证历史不会因为丢事件而整段消失。
  * @param {object} state 当前状态。
  * @param {object} open 要收掉的进行中步骤。
- * @param {{maxEntries: number}} options 折叠选项。
+ * @param {{maxSteps?: number}} options 折叠选项。
  * @returns {object} 收掉后的新状态。
  */
 function closeOpenStep(state, open, options) {
   const next = { ...state, open: null }
   if (!open.measured) next.turnMissed += 1
-  next.entries = pushBounded(
-    state.entries,
+  next.steps = pushBounded(
+    state.steps,
     stepEntryOf(open, false),
-    options?.maxEntries ?? DEFAULT_MAX_ENTRIES,
+    options?.maxSteps ?? DEFAULT_MAX_STEPS,
   )
   return next
 }
@@ -318,7 +331,7 @@ function closeOpenStep(state, open, options) {
  * 只看本轮是否有过步骤：一整个空轮（被拒 / 没有任何 step）不留合计行，
  * 否则历史里会出现一行"0 步"的噪音。
  * @param {object} state 当前状态（仍是上一轮的累计）。
- * @param {{maxEntries: number}} options 折叠选项。
+ * @param {{maxTurns?: number}} options 折叠选项。
  * @returns {object} 追加合计行后的新状态（没有可记的就原样返回）。
  */
 function summarizeTurn(state, options) {
@@ -339,7 +352,7 @@ function summarizeTurn(state, options) {
   }
   return {
     ...state,
-    entries: pushBounded(state.entries, entry, options?.maxEntries ?? DEFAULT_MAX_ENTRIES),
+    turns: pushBounded(state.turns, entry, options?.maxTurns ?? DEFAULT_MAX_TURNS),
   }
 }
 
@@ -349,7 +362,7 @@ function summarizeTurn(state, options) {
  * 约定：不关心的事件必须返回**同一个引用**，注册表的 `Object.is` 闸门据此跳过下游工作。
  * @param {object} state 之前事件折完的状态。
  * @param {object} event 已提交的会话事件（`{type, data, time, seq}`）。
- * @param {{maxEntries: number}} options 折叠选项。
+ * @param {{maxSteps?: number, maxTurns?: number}} options 折叠选项。
  * @returns {object} 新状态，或原状态引用。
  */
 export function fold(state, event, options) {
@@ -473,41 +486,55 @@ export function fold(state, event, options) {
 }
 
 /**
- * 从后往前找最近一条步骤记录（合计行不算"本步"）。
- * @param {object[]} entries 历史流水。
+ * 从后往前找最近一条步骤记录。
+ * @param {object[]} entries 步骤流水。
  * @returns {object | null} 步骤记录或 null。
  */
 function lastStepEntry(entries) {
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]
-    if (entry?.kind === 'step') return entry
-  }
-  return null
+  return entries.length === 0 ? null : entries[entries.length - 1]
 }
 
 /**
- * 取发布窗口：最近 `limit` 条，并**保证最近一条轮合计在窗口里**。
+ * 取「本步」口径的发布窗口：把两条独立流水按时间归并，取最近 `limit` 条，
+ * 并**保证最近一条轮合计在窗口里**。
+ *
+ * 跨两条流水还原时序只用一个不变量：轮 T 的合计行永远在 T 轮所有步骤之后、
+ * T 之后任何一轮的步骤之前（DSH 的轮次号逐轮递增）；每轮内部步骤本就按先后排列。
+ * 因此从两个数组尾部归并就够了，不必把所有历史排序一遍。
  *
  * 长轮次（几十步）会把上一轮的合计行挤出窗口，界面上就再也看不到轮次边界了。
- * 这里把最近一条合计行补到窗口首位、顶掉最旧的一条：窗口长度不变，
- * 而"上一轮合计 + 本轮各步"始终读得通。
- * @param {object[]} all 全部流水（不含进行中的步骤）。
+ * 归并后若窗口里没有任何合计行，就把最近一条合计行补到窗口首位、顶掉最旧的一条：
+ * 窗口长度不变，而"上一轮合计 + 本轮各步"始终读得通。
+ *
+ * @param {object[]} steps 步骤流水（不含进行中的步骤）。
+ * @param {object[]} turns 已结束轮的合计流水。
  * @param {number} limit 窗口长度。
  * @returns {object[]} 窗口内的记录（升序）。
  */
-function windowEntries(all, limit) {
-  const window = all.length > limit ? all.slice(all.length - limit) : all.slice()
-  if (window.length <= 1 || window.some(entry => entry.kind === 'turn')) return window
-  for (let index = all.length - 1; index >= 0; index -= 1) {
-    const entry = all[index]
-    if (entry?.kind !== 'turn') continue
-    return [entry, ...window.slice(1)]
+function windowEntries(steps, turns, limit) {
+  const window = []
+  let stepIndex = steps.length - 1
+  let turnIndex = turns.length - 1
+  while (window.length < limit && (stepIndex >= 0 || turnIndex >= 0)) {
+    // 步骤所属轮次更大 ⇒ 它比当前轮合计更晚；同轮时合计在步骤之后。
+    const takeStep = turnIndex < 0
+      || (stepIndex >= 0 && steps[stepIndex].turn > turns[turnIndex].turn)
+    if (takeStep) {
+      window.push(steps[stepIndex])
+      stepIndex -= 1
+    } else {
+      window.push(turns[turnIndex])
+      turnIndex -= 1
+    }
   }
-  return window
+  window.reverse()
+  if (window.length <= 1 || window.some(entry => entry.kind === 'turn')) return window
+  const latestTurn = turns[turns.length - 1]
+  return latestTurn === undefined ? window : [latestTurn, ...window.slice(1)]
 }
 
 /**
- * 当前轮的聚合快照：与 `state.entries` 里 kind === 'turn' 的轮合计行同一形状。
+ * 当前轮的聚合快照：与 `state.turns` 里的轮合计行同一形状。
  * 「本轮口径」的每轮列表要用它把正在跑的这一轮也排进去。
  * @param {object} state 当前状态（取当前轮的累计桶）。
  * @returns {object} 轮合计记录。
@@ -542,16 +569,15 @@ export function buildView(state, options) {
   const limit = options?.recentLimit ?? DEFAULT_RECENT_LIMIT
   // 进行中的步骤永远排在最后；窗口给它的位置从流水里扣掉。
   const room = Math.max(1, limit - (pending === null ? 0 : 1))
-  const recent = windowEntries(state.entries, room)
+  const recent = windowEntries(state.steps, state.turns, room)
   const generating = open !== null && open.genStartedAt !== null
-  // 「本轮口径」只看轮：全部轮合计（流水里的已结束轮）加当前轮（还没写合计行，用累计桶现拼）。
+  // 「本轮口径」只看轮：已结束轮的合计流水加当前轮（还没写合计行，用累计桶现拼）。
   // 当前轮至少完成过一步才列（还没走完的轮没数字，列出来只是一行 0）。
   const turnHistoryLimit = options?.turnHistoryLimit ?? DEFAULT_TURN_HISTORY_LIMIT
-  const pastTurns = state.entries.filter(entry => entry.kind === 'turn')
   const hasCurrentTurn = state.turn >= 0 && state.turnStartedAt !== null
     && state.turnMeasured + state.turnMissed > 0
   const turnHistory = [
-    ...pastTurns,
+    ...state.turns,
     ...(hasCurrentTurn ? [turnEntryOfState(state)] : []),
   ].slice(-turnHistoryLimit)
   return {
@@ -570,7 +596,7 @@ export function buildView(state, options) {
       missed: state.turnMissed,
       steps: state.turnMeasured + state.turnMissed,
     },
-    stepStats: pending ?? lastStepEntry(state.entries),
+    stepStats: pending ?? lastStepEntry(state.steps),
     recent: pending === null ? recent : [...recent, pending],
     turnHistory,
   }

@@ -219,7 +219,7 @@ export const turnEntrySchema = objectField({
   endedAt: numberField({ nullable: true, label: 'endedAt' }),
 }, 'turn')
 
-/** 历史流水的一条：步骤记录或轮合计。 */
+/** 出站视图 `recent` 的一条：步骤记录或轮合计（由两条独立流水归并而来）。 */
 export const entrySchema = oneOf([stepEntrySchema, turnEntrySchema], 'entry')
 
 /** 进行中步骤的内部边界与累计槽。 */
@@ -277,5 +277,7 @@ export const stateSchema = objectField({
   turnTtftSteps: numberField({ int: true, min: 0, label: 'turnTtftSteps' }),
   turnMeasured: numberField({ int: true, min: 0, label: 'turnMeasured' }),
   turnMissed: numberField({ int: true, min: 0, label: 'turnMissed' }),
-  entries: arrayField(entrySchema, 'entries'),
+  // 步骤与轮合计分开存：两条流水各有各的上限与淘汰规则，互不挤占。
+  steps: arrayField(stepEntrySchema, 'steps'),
+  turns: arrayField(turnEntrySchema, 'turns'),
 }, 'state')
