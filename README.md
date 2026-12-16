@@ -33,10 +33,18 @@
 
 ## 安装
 
-在 **Plugins** 页搜 `dsh-tokenspeed-a` 点安装；或者：
+在 **插件 → 插件市场** 收录后，搜索 `Token speed` 或 `dsh-tokenspeed-a` 就能一键安装。
+
+还没收录、或想直接从 GitHub 装：
 
 ```sh
-dsh plugin add dsh-tokenspeed-a
+dsh plugin add github:kunanaxp/dsh-tokenspeed-a
+```
+
+也可以用 GitHub Release 里的预构建 tarball：
+
+```sh
+dsh plugin add https://github.com/kunanaxp/dsh-tokenspeed-a/releases/latest/download/dsh-tokenspeed-a.tgz
 ```
 
 想卸掉就用 `plugin_manager` 的 `remove_bundle`（目标 `dsh-tokenspeed-a`）。
