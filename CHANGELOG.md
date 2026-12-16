@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 — 2026-12-17
+
+- 修正 README 的 `dsh plugin` 安装示例：补上必需的 `--profile` 参数（源码安装与 Release tarball 两种方式都适用）。
+
 ## 1.0.0 — 2026-12-17
 
 首个公开版本。

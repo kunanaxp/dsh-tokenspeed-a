@@ -38,14 +38,16 @@
 还没收录、或想直接从 GitHub 装：
 
 ```sh
-dsh plugin add github:kunanaxp/dsh-tokenspeed-a
+dsh plugin --profile web add github:kunanaxp/dsh-tokenspeed-a
 ```
 
 也可以用 GitHub Release 里的预构建 tarball：
 
 ```sh
-dsh plugin add https://github.com/kunanaxp/dsh-tokenspeed-a/releases/latest/download/dsh-tokenspeed-a.tgz
+dsh plugin --profile web add "https://github.com/kunanaxp/dsh-tokenspeed-a/releases/latest/download/dsh-tokenspeed-a.tgz"
 ```
+
+把 `web` 换成你实际使用的 profile（桌面版默认是 `desktop`）。
 
 想卸掉就用 `plugin_manager` 的 `remove_bundle`（目标 `dsh-tokenspeed-a`）。
 
