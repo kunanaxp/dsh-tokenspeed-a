@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2 — 2026-12-17
+
+- README 补全英文主版本（`README.md`）并保留中文版（`README.zh.md`），两份文档顶部互相链接；无功能变化。
+
 ## 1.0.1 — 2026-12-17
 
 - 修正 README 的 `dsh plugin` 安装示例：补上必需的 `--profile` 参数（源码安装与 Release tarball 两种方式都适用）。
