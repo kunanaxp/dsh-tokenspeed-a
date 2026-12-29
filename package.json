@@ -1,6 +1,6 @@
 {
   "name": "dsh-tokenspeed-a",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Per-session output speed (tok/s) for DeepSeek Harness: exact per-step and per-turn readings from provider-reported usage, including model and tool time, with cross-turn step history in a composer-dock pill.",
   "type": "module",
   "main": "index.js",
@@ -39,7 +39,7 @@
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.2-rc.1 <0.3.0 || >=0.3.0-rc.1 <0.4.0-0"
+    "dsh": ">=0.2.2-rc.1 <0.3.0 || >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.2 <0.5.0-0"
   },
   "scripts": {
     "test": "node --test test/"
